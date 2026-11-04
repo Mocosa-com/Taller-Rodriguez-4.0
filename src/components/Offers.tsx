@@ -1,86 +1,178 @@
 import React, { useState } from 'react';
 import { Oferta, Producto } from '../types';
-import { 
-  Percent, 
-  Plus, 
-  Trash2, 
-  Calendar, 
-  ShoppingBag, 
-  CheckCircle, 
-  AlertTriangle, 
-  ToggleRight, 
-  ToggleLeft
+import { todayLocal } from '../utils/dates';
+import {
+  Percent,
+  Trash2,
+  ToggleRight,
+  ToggleLeft,
+  Edit3,
+  X,
+  Power
 } from 'lucide-react';
 
 interface OffersProps {
   ofertas: Oferta[];
   productos: Producto[];
-  onAddOferta: (o: Omit<Oferta, 'id'>) => void;
-  onToggleOfertaActivo: (id: string) => void;
-  onDeleteOferta: (id: string) => void;
+  canManage: boolean;
+  onAddOferta: (o: Omit<Oferta, 'id'>) => Promise<boolean>;
+  onUpdateOferta: (o: Oferta) => Promise<boolean>;
+  onToggleOfertaActivo: (id: string) => Promise<boolean>;
+  onDeleteOferta: (id: string) => Promise<boolean>;
 }
 
-export function Offers({ 
-  ofertas, 
-  productos, 
-  onAddOferta, 
-  onToggleOfertaActivo, 
-  onDeleteOferta 
+export type EstadoOferta = 'Vigente' | 'Programada' | 'Vencida' | 'Desactivada';
+
+/**
+ * Estado real de la oferta. Las fechas son inclusivas: una oferta del 3 al 3 se puede usar todo el día 3.
+ * Solo "Vigente" se puede aplicar en Facturación (el servidor valida lo mismo).
+ */
+export function estadoOferta(o: Oferta, hoy: string): EstadoOferta {
+  if (!o.activo) return 'Desactivada';
+  if (o.fechaInicio > hoy) return 'Programada';
+  if (o.fechaFin < hoy) return 'Vencida';
+  return 'Vigente';
+}
+
+const ESTADO_STYLES: Record<EstadoOferta, string> = {
+  Vigente: 'bg-emerald-100 text-emerald-800 border-emerald-200',
+  Programada: 'bg-blue-100 text-blue-800 border-blue-200',
+  Vencida: 'bg-amber-100 text-amber-800 border-amber-200',
+  Desactivada: 'bg-slate-950 text-slate-500 border-slate-800',
+};
+
+const nextMonth = () => {
+  const d = new Date();
+  d.setMonth(d.getMonth() + 1);
+  return d.toLocaleDateString('en-CA');
+};
+
+const emptyForm = () => ({ nombre: '', descripcion: '', descuento: '15', productoId: '', fechaInicio: todayLocal(), fechaFin: nextMonth() });
+
+export function Offers({
+  ofertas,
+  productos,
+  canManage,
+  onAddOferta,
+  onUpdateOferta,
+  onToggleOfertaActivo,
+  onDeleteOferta
 }: OffersProps) {
+  const hoy = todayLocal();
 
-  // Left form state
-  const [nombre, setNombre] = useState('');
-  const [descripcion, setDescripcion] = useState('');
-  const [descuentoPct, setDescuentoPct] = useState<number>(15);
-  const [selectedProductId, setSelectedProductId] = useState('');
-  const [fechaInicio, setFechaInicio] = useState(new Date().toISOString().split('T')[0]);
-  const [fechaFin, setFechaFin] = useState(() => {
-    const nextMonth = new Date();
-    nextMonth.setMonth(nextMonth.getMonth() + 1);
-    return nextMonth.toISOString().split('T')[0];
-  });
+  // Formulario compartido para crear y editar. El % se guarda como texto para poder borrarlo y escribir otro valor.
+  const [form, setForm] = useState(emptyForm);
+  const [editing, setEditing] = useState<Oferta | null>(null);
+  const descuentoPct = form.descuento === '' ? NaN : Number(form.descuento);
 
-  // Filter deactivated
-  const [showDeactivated, setShowDeactivated] = useState<boolean>(true);
+  // Con el switch apagado solo se ven las ofertas que se pueden usar (vigentes o programadas).
+  const [showInactive, setShowInactive] = useState<boolean>(true);
+  const [isSaving, setIsSaving] = useState(false);
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const startEdit = (of: Oferta) => {
+    setEditing(of);
+    setForm({ nombre: of.nombre, descripcion: of.descripcion, descuento: String(of.porcentajeDescuento), productoId: of.idProducto || '', fechaInicio: of.fechaInicio, fechaFin: of.fechaFin });
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  };
+
+  const cancelEdit = () => {
+    setEditing(null);
+    setForm(emptyForm());
+  };
+
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!nombre || descuentoPct < 1 || descuentoPct > 100) {
+    if (isSaving) return;
+    if (!canManage) {
+      alert('Solo Administradores o Súper Usuarios pueden crear o editar ofertas.');
+      return;
+    }
+    if (!form.nombre.trim() || !Number.isFinite(descuentoPct) || descuentoPct < 1 || descuentoPct > 100) {
       alert('Por favor complete un nombre y descuento válido (1% - 100%).');
       return;
     }
-    
-    // Validate dates
-    if (fechaFin < fechaInicio) {
+    if (form.fechaFin < form.fechaInicio) {
       alert('La fecha de vencimiento no puede ser anterior a la de inicio.');
       return;
     }
 
-    onAddOferta({
-      nombre,
-      descripcion,
+    const data = {
+      nombre: form.nombre.trim(),
+      descripcion: form.descripcion.trim(),
       porcentajeDescuento: descuentoPct,
-      idProducto: selectedProductId || undefined,
-      fechaInicio,
-      fechaFin,
-      activo: true
-    });
+      idProducto: form.productoId || undefined,
+      fechaInicio: form.fechaInicio,
+      fechaFin: form.fechaFin,
+    };
 
-    // Reset
-    setNombre('');
-    setDescripcion('');
-    setDescuentoPct(15);
-    setSelectedProductId('');
-    alert('Nueva oferta registrada y cargada con éxito.');
+    setIsSaving(true);
+    const ok = editing
+      ? await onUpdateOferta({ ...editing, ...data })
+      : await onAddOferta({ ...data, activo: true });
+    setIsSaving(false);
+    if (!ok) return;
+
+    alert(editing ? 'Oferta actualizada. Las facturas emitidas antes conservan su descuento original.' : 'Nueva oferta registrada y cargada con éxito.');
+    cancelEdit();
   };
 
-  // Filter list
-  const filteredOffers = ofertas.filter(o => showDeactivated ? true : o.activo);
+  const handleDelete = (of: Oferta) => {
+    if (window.confirm('¿Seguro que desea eliminar esta oferta? Las facturas que la usaron conservan su descuento.')) {
+      if (editing?.id === of.id) cancelEdit();
+      void onDeleteOferta(of.id);
+    }
+  };
+
+  const filteredOffers = ofertas.filter(o => {
+    const estado = estadoOferta(o, hoy);
+    return showInactive || estado === 'Vigente' || estado === 'Programada';
+  });
+  const ocultas = ofertas.length - filteredOffers.length;
+
+  const inputClass = 'w-full bg-slate-950 border border-slate-850 text-white rounded-xl p-2.5 outline-none focus:border-violet-500 transition-colors';
+
+  const acciones = (of: Oferta) => canManage && (
+    <div className="flex items-center justify-end gap-1.5">
+      <button
+        type="button"
+        onClick={() => startEdit(of)}
+        className="p-2 text-orange-600 hover:text-white bg-slate-950 hover:bg-orange-600 border border-slate-800 rounded-xl transition-all cursor-pointer"
+        title="Editar oferta"
+      >
+        <Edit3 className="w-3.5 h-3.5" />
+      </button>
+      <button
+        type="button"
+        onClick={() => void onToggleOfertaActivo(of.id)}
+        className={`p-2 bg-slate-950 border border-slate-800 rounded-xl transition-all cursor-pointer ${of.activo ? 'text-emerald-700 hover:bg-emerald-600 hover:text-white' : 'text-slate-500 hover:bg-violet-600 hover:text-white'}`}
+        title={of.activo ? 'Desactivar oferta' : 'Activar oferta'}
+        aria-pressed={of.activo}
+      >
+        <Power className="w-3.5 h-3.5" />
+      </button>
+      <button
+        type="button"
+        onClick={() => handleDelete(of)}
+        className="p-2 text-red-600 hover:text-white bg-slate-950 hover:bg-red-600 border border-slate-800 rounded-xl transition-all cursor-pointer"
+        title="Eliminar oferta"
+      >
+        <Trash2 className="w-3.5 h-3.5" />
+      </button>
+    </div>
+  );
+
+  const estadoBadge = (of: Oferta) => {
+    const estado = estadoOferta(of, hoy);
+    return (
+      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold inline-block border ${ESTADO_STYLES[estado]}`} title={estado === 'Vencida' ? 'Ya pasó la fecha de fin; edítela para extenderla.' : undefined}>
+        {estado}
+      </span>
+    );
+  };
 
   return (
     <div className="space-y-6 relative z-10">
 
-      {/* Header Info Banner */}
       <div className="bg-slate-900/40 backdrop-blur-md p-5 rounded-3xl border border-slate-800">
         <h2 className="font-display font-medium text-white text-lg flex items-center gap-2">
           <Percent className="w-5 h-5 text-orange-400 animate-pulse" />
@@ -93,33 +185,48 @@ export function Offers({
 
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
 
-        {/* Left column form (4 spans) */}
-        <div className="lg:col-span-4 bg-slate-900/40 backdrop-blur-md p-5 rounded-3xl border border-slate-800 space-y-4">
-          <h3 className="font-display font-bold text-sm text-white pb-3 border-b border-slate-800/80 uppercase tracking-widest">
-            Agregar nueva oferta
-          </h3>
+        {/* Formulario: crear o editar */}
+        <div className={`lg:col-span-4 bg-slate-900/40 backdrop-blur-md p-5 rounded-3xl border space-y-4 h-fit ${editing ? 'border-orange-400' : 'border-slate-800'}`}>
+          <div className="flex items-center justify-between pb-3 border-b border-slate-800/80">
+            <h3 className="font-display font-bold text-sm text-white uppercase tracking-widest">
+              {editing ? 'Editar oferta' : 'Agregar nueva oferta'}
+            </h3>
+            {editing && (
+              <button type="button" onClick={cancelEdit} className="p-1 text-slate-500 hover:text-slate-100 cursor-pointer" aria-label="Cancelar edición">
+                <X className="w-4 h-4" />
+              </button>
+            )}
+          </div>
 
-          <form onSubmit={handleSubmit} className="space-y-4 text-xs font-semibold text-slate-300">
+          {!canManage && <p className="text-[11px] text-slate-400">Solo la gerencia puede crear o modificar ofertas.</p>}
+          <form onSubmit={(e) => void handleSubmit(e)} hidden={!canManage} className="space-y-4 text-xs font-semibold text-slate-300">
+            {editing && (
+              <p className="text-[11px] text-slate-400 bg-orange-50 border border-orange-200 rounded-xl p-2.5 font-medium">
+                Editando <span className="font-bold text-slate-100">{editing.nombre}</span>. Las facturas ya emitidas no cambian.
+              </p>
+            )}
             <div>
               <label className="block mb-1.5 text-slate-400">Nombre de la oferta *</label>
               <input
                 type="text"
                 required
-                value={nombre}
-                onChange={(e) => setNombre(e.target.value)}
+                maxLength={150}
+                value={form.nombre}
+                onChange={(e) => setForm(prev => ({ ...prev, nombre: e.target.value }))}
                 placeholder="Ej. Descuento invierno"
-                className="w-full bg-slate-950 border border-slate-850 text-white rounded-xl p-2.5 outline-none focus:border-violet-500 transition-colors"
+                className={inputClass}
               />
             </div>
 
             <div>
               <label className="block mb-1.5 font-sans text-slate-400">Detalle / Descripción</label>
               <textarea
-                value={descripcion}
-                onChange={(e) => setDescripcion(e.target.value)}
+                value={form.descripcion}
+                maxLength={1000}
+                onChange={(e) => setForm(prev => ({ ...prev, descripcion: e.target.value }))}
                 placeholder="Descripción para visualización en terminal..."
                 rows={2}
-                className="w-full bg-slate-950 border border-slate-850 text-white rounded-xl p-2.5 outline-none focus:border-violet-500 transition-colors"
+                className={inputClass}
               />
             </div>
 
@@ -129,12 +236,16 @@ export function Offers({
                 <div className="relative">
                   <span className="absolute top-1/2 left-3 -translate-y-1/2 text-slate-500 font-bold">%</span>
                   <input
-                    type="number"
-                    min="1"
-                    max="100"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={3}
                     required
-                    value={descuentoPct}
-                    onChange={(e) => setDescuentoPct(Math.min(100, Math.max(1, parseInt(e.target.value) || 0)))}
+                    placeholder="1 - 100"
+                    value={form.descuento}
+                    onChange={(e) => {
+                      const digits = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
+                      setForm(prev => ({ ...prev, descuento: digits !== '' && Number(digits) > 100 ? '100' : digits }));
+                    }}
                     className="w-full bg-slate-950 border border-slate-850 text-white rounded-xl py-2 pl-7 pr-3 outline-none focus:border-violet-500 transition-colors font-mono font-bold"
                   />
                 </div>
@@ -143,8 +254,8 @@ export function Offers({
               <div>
                 <label className="block mb-1.5 text-slate-400">Producto opcional</label>
                 <select
-                  value={selectedProductId}
-                  onChange={(e) => setSelectedProductId(e.target.value)}
+                  value={form.productoId}
+                  onChange={(e) => setForm(prev => ({ ...prev, productoId: e.target.value }))}
                   className="w-full bg-slate-950 border border-slate-850 text-slate-300 rounded-xl p-2.5 outline-none focus:border-violet-500 transition-colors"
                 >
                   <option value="" className="bg-slate-950 text-slate-100">Aplica a todo el carro</option>
@@ -161,9 +272,12 @@ export function Offers({
                 <input
                   type="date"
                   required
-                  value={fechaInicio}
-                  onChange={(e) => setFechaInicio(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-850 text-white rounded-xl p-2.5 outline-none focus:border-violet-500 transition-colors font-sans font-medium"
+                  value={form.fechaInicio}
+                  onChange={(e) => {
+                    const fechaInicio = e.target.value;
+                    setForm(prev => ({ ...prev, fechaInicio, fechaFin: prev.fechaFin < fechaInicio ? fechaInicio : prev.fechaFin }));
+                  }}
+                  className={`${inputClass} font-sans font-medium`}
                 />
               </div>
 
@@ -172,187 +286,144 @@ export function Offers({
                 <input
                   type="date"
                   required
-                  value={fechaFin}
-                  onChange={(e) => setFechaFin(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-850 text-white rounded-xl p-2.5 outline-none focus:border-violet-500 transition-colors font-sans font-medium"
+                  min={form.fechaInicio}
+                  value={form.fechaFin}
+                  onChange={(e) => setForm(prev => ({ ...prev, fechaFin: e.target.value }))}
+                  className={`${inputClass} font-sans font-medium`}
                 />
               </div>
             </div>
+            <p className="text-[10px] text-slate-500 font-medium -mt-2">
+              Ambas fechas cuentan: una oferta del 3 al 3 se puede usar durante todo el día 3.
+            </p>
 
-            <button
-              type="submit"
-              className="w-full py-3 text-center text-white font-black bg-gradient-to-r from-orange-500 to-red-650 hover:brightness-105 rounded-xl shadow-lg shadow-orange-500/15 cursor-pointer uppercase tracking-wider text-xs"
-            >
-              Agregar Oferta
-            </button>
+            <div className="flex gap-2">
+              {editing && (
+                <button
+                  type="button"
+                  onClick={cancelEdit}
+                  className="flex-1 py-3 text-center text-slate-300 font-bold bg-slate-950 hover:bg-slate-850 border border-slate-800 rounded-xl cursor-pointer text-xs"
+                >
+                  Cancelar
+                </button>
+              )}
+              <button
+                type="submit"
+                disabled={isSaving}
+                className="flex-1 py-3 text-center text-white font-black bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-105 disabled:opacity-60 rounded-xl shadow-lg shadow-orange-500/15 cursor-pointer uppercase tracking-wider text-xs"
+              >
+                {editing ? 'Guardar cambios' : 'Agregar Oferta'}
+              </button>
+            </div>
           </form>
         </div>
 
-        {/* Right column list (8 spans) */}
-        <div className="lg:col-span-8 bg-slate-900/40 backdrop-blur-md p-5 rounded-3xl border border-slate-800 flex flex-col justify-between shadow-sm">
-          
-          <div className="space-y-4">
-            <div className="flex justify-between items-center pb-3 border-b border-slate-800/85">
-              <h3 className="font-display font-bold text-sm text-white uppercase tracking-wider">
-                Lista de Ofertas registradas
-              </h3>
+        {/* Lista de ofertas */}
+        <div className="lg:col-span-8 bg-slate-900/40 backdrop-blur-md p-5 rounded-3xl border border-slate-800 shadow-sm space-y-4">
+          <div className="flex flex-wrap justify-between items-center gap-2 pb-3 border-b border-slate-800/85">
+            <h3 className="font-display font-bold text-sm text-white uppercase tracking-wider">
+              Lista de Ofertas registradas
+            </h3>
 
-              {/* Show deactivated switch */}
-              <div className="flex items-center gap-1.5 text-xs text-slate-400 font-semibold">
-                <span>Mostrar desactivadas</span>
-                <button
-                  type="button"
-                  onClick={() => setShowDeactivated(!showDeactivated)}
-                  className="text-slate-300 font-bold cursor-pointer"
-                >
-                  {showDeactivated ? (
-                    <ToggleRight className="w-8 h-8 text-orange-500" />
-                  ) : (
-                    <ToggleLeft className="w-8 h-8 text-slate-600" />
-                  )}
-                </button>
-              </div>
-            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={showInactive}
+              onClick={() => setShowInactive(!showInactive)}
+              className="flex items-center gap-1.5 text-xs text-slate-400 font-semibold cursor-pointer"
+            >
+              <span>Mostrar vencidas y desactivadas{!showInactive && ocultas > 0 ? ` (${ocultas} ocultas)` : ''}</span>
+              {showInactive ? (
+                <ToggleRight className="w-8 h-8 text-orange-500" />
+              ) : (
+                <ToggleLeft className="w-8 h-8 text-slate-500" />
+              )}
+            </button>
+          </div>
 
-            {/* Mobile card list */}
-            <div className="md:hidden divide-y divide-slate-800/60 rounded-2xl border border-slate-800 overflow-hidden">
-              {filteredOffers.map((of) => {
-                const linkedProduct = productos.find(p => p.id === of.idProducto);
-                return (
-                  <div key={of.id} className={`p-4 space-y-3 text-xs ${!of.activo ? 'opacity-60 bg-slate-950/20' : ''}`}>
-                    <div className="flex items-start justify-between gap-2">
-                      <div>
+          {/* Celular */}
+          <div className="md:hidden divide-y divide-slate-800/60 rounded-2xl border border-slate-800 overflow-hidden">
+            {filteredOffers.map((of) => {
+              const linkedProduct = productos.find(p => p.id === of.idProducto);
+              const usable = estadoOferta(of, hoy) === 'Vigente';
+              return (
+                <div key={of.id} className={`p-4 space-y-3 text-xs ${!usable ? 'bg-slate-950/40' : ''} ${editing?.id === of.id ? 'ring-2 ring-orange-400 ring-inset' : ''}`}>
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="font-extrabold text-white text-sm">{of.nombre}</div>
+                      <div className="text-[10px] text-slate-400 font-medium italic mt-0.5">{of.descripcion}</div>
+                      {linkedProduct && (
+                        <span className="text-[9px] bg-indigo-500/10 text-indigo-700 border border-indigo-500/20 px-2 py-0.5 rounded font-mono font-bold mt-1 inline-block">
+                          Exclusivo: {linkedProduct.nombre}
+                        </span>
+                      )}
+                    </div>
+                    <span className="font-mono font-black text-rose-600 text-sm flex-shrink-0">{of.porcentajeDescuento}%</span>
+                  </div>
+                  <div className="flex items-center justify-between gap-2 text-[10px] text-slate-400 font-mono">
+                    <span>{of.fechaInicio === of.fechaFin ? `Solo el ${of.fechaInicio}` : `${of.fechaInicio} al ${of.fechaFin}`}</span>
+                    {estadoBadge(of)}
+                  </div>
+                  {acciones(of)}
+                </div>
+              );
+            })}
+            {filteredOffers.length === 0 && (
+              <div className="py-8 text-center text-slate-500 italic text-xs">No hay ofertas registradas con este filtro.</div>
+            )}
+          </div>
+
+          {/* Escritorio */}
+          <div className="hidden md:block overflow-x-auto">
+            <table className="w-full text-left border-collapse">
+              <thead>
+                <tr className="bg-slate-950/40 text-[10px] font-bold uppercase tracking-widest border-b border-slate-800">
+                  <th className="py-3.5 px-4 text-slate-400">Oferta</th>
+                  <th className="py-3.5 px-4 text-slate-400">Descuento</th>
+                  <th className="py-3.5 px-4 text-slate-400">Vigencia</th>
+                  <th className="py-3.5 px-4 text-center text-slate-400">Estado</th>
+                  {canManage && <th className="py-3.5 px-4 text-right text-slate-400">Acciones</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-800/60 text-xs">
+                {filteredOffers.map((of) => {
+                  const linkedProduct = productos.find(p => p.id === of.idProducto);
+                  const usable = estadoOferta(of, hoy) === 'Vigente';
+                  return (
+                    <tr key={of.id} className={`hover:bg-slate-850/30 transition-colors ${!usable ? 'bg-slate-950/40' : ''} ${editing?.id === of.id ? 'outline outline-2 outline-orange-400 -outline-offset-2' : ''}`}>
+                      <td className="py-4 px-4">
                         <div className="font-extrabold text-white text-sm">{of.nombre}</div>
                         <div className="text-[10px] text-slate-400 font-medium italic mt-0.5">{of.descripcion}</div>
                         {linkedProduct && (
-                          <span className="text-[9px] bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 px-2 py-0.5 rounded font-mono font-bold mt-1 inline-block">
+                          <span className="text-[9px] bg-indigo-500/10 text-indigo-700 border border-indigo-500/20 px-2 py-0.5 rounded font-mono font-bold mt-1 inline-block">
                             Exclusivo: {linkedProduct.nombre}
                           </span>
                         )}
-                      </div>
-                      <span className="font-mono font-black text-rose-400 text-sm flex-shrink-0">
-                        {of.porcentajeDescuento}%
-                      </span>
-                    </div>
-
-                    <div className="flex items-center justify-between text-[10px] text-slate-400 font-mono">
-                      <span>{of.fechaInicio} al {of.fechaFin}</span>
-                    </div>
-
-                    <div className="flex items-center justify-between pt-1">
-                      <button
-                        type="button"
-                        onClick={() => onToggleOfertaActivo(of.id)}
-                        className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold inline-block cursor-pointer transition-colors ${
-                          of.activo 
-                            ? 'bg-emerald-500/15 text-emerald-450 border border-emerald-500/25' 
-                            : 'bg-slate-950 text-slate-500 border border-slate-800'
-                        }`}
-                      >
-                        {of.activo ? 'Activa' : 'Desactivada'}
-                      </button>
-                      <button
-                        onClick={() => {
-                          if (window.confirm('¿Seguro que desea eliminar esta oferta definitivamente?')) {
-                            onDeleteOferta(of.id);
-                          }
-                        }}
-                        className="p-2 text-rose-600 hover:text-white bg-slate-950/40 hover:bg-rose-600 border border-slate-800 rounded-xl transition-all cursor-pointer"
-                        title="Eliminar Oferta"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                );
-              })}
-
-              {filteredOffers.length === 0 && (
-                <div className="py-8 text-center text-slate-500 italic text-xs">
-                  No hay ofertas registradas con este filtro.
-                </div>
-              )}
-            </div>
-
-            {/* Desktop table */}
-            <div className="hidden md:block overflow-x-auto">
-              <table className="w-full text-left border-collapse">
-                <thead>
-                  <tr className="bg-slate-950/40 text-[10px] font-bold text-slate-405 uppercase tracking-widest border-b border-slate-800">
-                    <th className="py-3.5 px-4 text-slate-400">Oferta</th>
-                    <th className="py-3.5 px-4 text-slate-400">Descuento</th>
-                    <th className="py-3.5 px-4 text-slate-400">Vigencia</th>
-                    <th className="py-3.5 px-4 text-center text-slate-400">Estado</th>
-                    <th className="py-3.5 px-4 text-right text-slate-400">Eliminar</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-slate-800/60 text-xs">
-                  {filteredOffers.map((of) => {
-                    const linkedProduct = productos.find(p => p.id === of.idProducto);
-
-                    return (
-                      <tr key={of.id} className={`hover:bg-slate-850/30 transition-colors ${!of.activo ? 'opacity-60 bg-slate-950/20' : ''}`}>
-                        <td className="py-4 px-4">
-                          <div className="font-extrabold text-white text-sm">{of.nombre}</div>
-                          <div className="text-[10px] text-slate-400 font-medium italic mt-0.5">{of.descripcion}</div>
-                          {linkedProduct && (
-                            <span className="text-[9px] bg-indigo-500/10 text-indigo-300 border border-indigo-500/20 px-2 py-0.5 rounded font-mono font-bold mt-1 inline-block">
-                              Exclusivo: {linkedProduct.nombre}
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-4 px-4 font-mono font-black text-rose-400 text-sm">
-                          {of.porcentajeDescuento}%
-                        </td>
-                        <td className="py-4 px-4 font-mono text-slate-350 text-[11px]">
-                          {of.fechaInicio} al {of.fechaFin}
-                        </td>
-                        <td className="py-4 px-4 text-center">
-                          <button
-                            type="button"
-                            onClick={() => onToggleOfertaActivo(of.id)}
-                            className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold inline-block cursor-pointer transition-colors ${
-                              of.activo 
-                                ? 'bg-emerald-500/15 text-emerald-450 border border-emerald-500/25' 
-                                : 'bg-slate-950 text-slate-500 border border-slate-800'
-                            }`}
-                          >
-                            {of.activo ? 'Activa' : 'Desactivada'}
-                          </button>
-                        </td>
-                        <td className="py-4 px-4 text-right">
-                          <button
-                            onClick={() => {
-                              if (window.confirm('¿Seguro que desea eliminar esta oferta definitivamente?')) {
-                                onDeleteOferta(of.id);
-                              }
-                            }}
-                            className="p-1.5 text-slate-500 hover:text-red-400 rounded-lg hover:bg-red-500/10 transition-colors cursor-pointer"
-                            title="Eliminar Oferta"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </td>
-                      </tr>
-                    );
-                  })}
-
-                  {filteredOffers.length === 0 && (
-                    <tr>
-                      <td colSpan={5} className="py-8 text-center text-slate-500 italic text-xs">
-                        No hay ofertas registradas con este filtro.
                       </td>
+                      <td className="py-4 px-4 font-mono font-black text-rose-600 text-sm">{of.porcentajeDescuento}%</td>
+                      <td className="py-4 px-4 font-mono text-slate-300 text-[11px] whitespace-nowrap">
+                        {of.fechaInicio === of.fechaFin ? `Solo el ${of.fechaInicio}` : `${of.fechaInicio} al ${of.fechaFin}`}
+                      </td>
+                      <td className="py-4 px-4 text-center">{estadoBadge(of)}</td>
+                      {canManage && <td className="py-4 px-4 text-right">{acciones(of)}</td>}
                     </tr>
-                  )}
-                </tbody>
-              </table>
-            </div>
+                  );
+                })}
+                {filteredOffers.length === 0 && (
+                  <tr>
+                    <td colSpan={canManage ? 5 : 4} className="py-8 text-center text-slate-500 italic text-xs">No hay ofertas registradas con este filtro.</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
           </div>
 
+          <p className="text-[10px] text-slate-500 font-medium">
+            Solo las ofertas <span className="font-bold text-emerald-700">Vigentes</span> aparecen en Facturación. Una oferta <span className="font-bold text-amber-700">Vencida</span> se puede editar para extender sus fechas.
+          </p>
         </div>
 
       </div>
-
     </div>
   );
 }

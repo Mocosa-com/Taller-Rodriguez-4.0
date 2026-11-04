@@ -1,20 +1,24 @@
 import React, { useState } from 'react';
-import { Usuario, Vehiculo, ReporteTrabajador, Factura, RegistroSueldo, RegistroVacacion } from '../types';
-import { 
-  Briefcase, 
-  Search, 
-  Plus, 
-  Edit3, 
-  Trash2, 
-  AlertTriangle, 
-  FileText, 
-  CheckCircle, 
-  DollarSign, 
-  UserCheck, 
-  Wrench, 
-  Lock, 
-  Clock, 
-  Calendar, 
+import { Usuario, Vehiculo, ReporteTrabajador, Factura, RegistroSueldo, RegistroVacacion, NuevoReporte } from '../types';
+import { currentMonthLabel, todayLocal } from '../utils/dates';
+import { DUI_PATTERN, EMAIL_PATTERN, PHONE_HINT, PHONE_PATTERN, clampPercent, formatDui, formatPhone } from '../utils/formatters';
+import {
+  Ban,
+  Car,
+  Briefcase,
+  Search,
+  Plus,
+  Edit3,
+  Trash2,
+  AlertTriangle,
+  FileText,
+  CheckCircle,
+  DollarSign,
+  UserCheck,
+  Wrench,
+  Lock,
+  Clock,
+  Calendar,
   X,
   CreditCard,
   UserX,
@@ -28,82 +32,94 @@ interface EmpleadosProps {
   facturas: Factura[];
   currentUser: Usuario;
   reportesTrabajadores: ReporteTrabajador[];
-  onAddEmpleado: (u: Usuario) => void;
-  onUpdateEmpleado: (u: Usuario) => void;
-  onDeleteEmpleado: (id: string) => void;
-  onAddReporte: (r: Omit<ReporteTrabajador, 'id' | 'fecha'>) => void;
+  pagosSueldos: RegistroSueldo[];
+  vacaciones: RegistroVacacion[];
+  onAddEmpleado: (u: Usuario, password: string) => Promise<boolean>;
+  onUpdateEmpleado: (u: Usuario, password?: string) => Promise<boolean>;
+  onDeleteEmpleado: (id: string) => Promise<boolean>;
+  onAddReporte: (r: NuevoReporte) => Promise<boolean>;
+  onRegistrarPago: (p: { empleadoId: string; mes: string; monto: number; detalle: string }) => Promise<boolean>;
+  onEditarPago: (id: string, p: { mes: string; monto: number; detalle: string }) => Promise<boolean>;
+  onAnularPago: (id: string, motivo: string) => Promise<boolean>;
+  onAddVacacion: (v: Omit<RegistroVacacion, 'id' | 'empleadoNombre' | 'totalDias'>) => Promise<boolean>;
+  onUpdateVacacionEstado: (id: string, estado: RegistroVacacion['estado']) => Promise<boolean>;
+  onDeleteVacacion: (id: string) => Promise<boolean>;
 }
 
-export function Empleados({ 
-  empleados, 
-  vehiculos, 
-  facturas, 
+const PASSWORD_RULE = /^(?=.*[A-Za-z])(?=.*\d).{8,128}$/;
+const PASSWORD_HINT = 'La contraseña debe tener entre 8 y 128 caracteres e incluir letras y números.';
+const DEFAULT_AVATAR = 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200';
+
+// Clases para los modales de nómina y vacaciones. El tema (index.css) remapea la escala slate:
+// slate-100/200 son textos oscuros, slate-500 texto tenue y slate-800/900/950 bordes y fondos claros.
+const fieldLabel = 'block text-[10px] font-bold text-slate-300 mb-1';
+const fieldInput = 'w-full text-xs bg-slate-950 border border-slate-800 text-slate-100 rounded-lg p-2 outline-none focus:border-violet-500 font-semibold';
+const btnSecondary = 'text-[11px] font-bold text-slate-300 bg-slate-950 hover:bg-slate-850 border border-slate-800 px-3 py-1.5 rounded-lg transition-colors cursor-pointer';
+const fieldError = 'text-[10px] text-red-600 font-semibold mt-1';
+
+const VACATION_STYLES: Record<RegistroVacacion['estado'], { card: string; badge: string }> = {
+  Pendiente: { card: 'bg-amber-50/60 border-amber-200', badge: 'bg-amber-100 text-amber-800 border-amber-200' },
+  Aprobado: { card: 'bg-emerald-50/60 border-emerald-200', badge: 'bg-emerald-100 text-emerald-800 border-emerald-200' },
+  Gozado: { card: 'bg-violet-50 border-violet-200', badge: 'bg-violet-100 text-violet-800 border-violet-200' },
+  Rechazado: { card: 'bg-rose-50/60 border-rose-200', badge: 'bg-rose-100 text-rose-800 border-rose-200' },
+};
+
+const VACATION_ACTIONS: { estado: RegistroVacacion['estado']; label: string; className: string }[] = [
+  { estado: 'Pendiente', label: 'Pendiente', className: 'bg-slate-900 text-slate-300 border-slate-800 hover:bg-amber-100 hover:text-amber-800' },
+  { estado: 'Aprobado', label: 'Aprobar', className: 'bg-emerald-100 text-emerald-800 border-emerald-200 hover:bg-emerald-200' },
+  { estado: 'Gozado', label: 'Marcar gozado', className: 'bg-violet-100 text-violet-800 border-violet-200 hover:bg-violet-200' },
+  { estado: 'Rechazado', label: 'Rechazar', className: 'bg-rose-100 text-rose-800 border-rose-200 hover:bg-rose-200' },
+];
+
+type EmpleadoForm ={ dui: string; telefono: string; correo: string; porcentajeGanancia: number };
+
+/** Errores de formato por campo; vacío = válido. El servidor valida las mismas reglas. */
+function validateEmpleado(form: EmpleadoForm) {
+  return {
+    dui: DUI_PATTERN.test(form.dui) ? '' : 'El DUI debe tener 9 dígitos (00000000-0).',
+    telefono: !form.telefono || PHONE_PATTERN.test(form.telefono) ? '' : PHONE_HINT,
+    correo: !form.correo.trim() || EMAIL_PATTERN.test(form.correo.trim()) ? '' : 'Ingrese un correo válido (ej. nombre@dominio.com).',
+    porcentajeGanancia: form.porcentajeGanancia >= 0 && form.porcentajeGanancia <= 100 ? '' : 'El porcentaje debe estar entre 0 y 100.',
+  };
+}
+
+export function Empleados({
+  empleados,
+  vehiculos,
+  facturas,
   currentUser,
   reportesTrabajadores,
-  onAddEmpleado, 
-  onUpdateEmpleado, 
+  pagosSueldos,
+  vacaciones,
+  onAddEmpleado,
+  onUpdateEmpleado,
   onDeleteEmpleado,
-  onAddReporte
+  onAddReporte,
+  onRegistrarPago,
+  onEditarPago,
+  onAnularPago,
+  onAddVacacion,
+  onUpdateVacacionEstado,
+  onDeleteVacacion
 }: EmpleadosProps) {
+  const [isSaving, setIsSaving] = useState(false);
 
   // Table filters
   const [searchQuery, setSearchQuery] = useState('');
 
-  // Local state for payroll records
-  const [pagosSueldos, setPagosSueldos] = useState<RegistroSueldo[]>(() => {
-    const saved = localStorage.getItem('taller_rod_pagos_sueldos');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.error("Error parsing payroll:", e);
-      }
-    }
-    
-    // Default initial mock payments if nothing in localStorage
-    return [
-      { id: 'pay-mock-1', empleadoId: 'emp-2', monto: 400.00 + 45.50, mes: 'Mayo 2026', porcentaje: 10, fechaPago: '2026-05-30', detalle: 'Sueldo base + 10% de comisiones por servicios' },
-      { id: 'pay-mock-2', empleadoId: 'emp-2', monto: 400.00 + 35.00, mes: 'Abril 2026', porcentaje: 10, fechaPago: '2026-04-28', detalle: 'Sueldo base + 10% comisiones por reparaciones' },
-      { id: 'pay-mock-3', empleadoId: 'emp-1', monto: 500.00, mes: 'Mayo 2026', porcentaje: 0, fechaPago: '2026-05-30', detalle: 'Sueldo base asegurado - Administración' }
-    ];
-  });
-
   const [isPaying, setIsPaying] = useState(false);
-  const [payMonth, setPayMonth] = useState('Junio 2026');
+  const [payMonth, setPayMonth] = useState(currentMonthLabel());
   const [payDetail, setPayDetail] = useState('Sueldo base + comisiones por servicios');
   const [payAmount, setPayAmount] = useState<string>('');
 
-  const [vacaciones, setVacaciones] = useState<RegistroVacacion[]>(() => {
-    const saved = localStorage.getItem('taller_rod_vacaciones');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        console.error("Error parsing vacations:", e);
-      }
-    }
-    return [
-      { id: 'vac-mock-1', empleadoId: 'emp-2', empleadoNombre: 'Leonel Rodríguez', fechaInicio: '2026-06-15', fechaFin: '2026-06-25', tipo: 'Vacación Anual', estado: 'Aprobado', comentarios: 'Período ordinario de descanso anual.', totalDias: 10 },
-      { id: 'vac-mock-2', empleadoId: 'emp-1', empleadoNombre: 'Marlon Chicas', fechaInicio: '2026-07-20', fechaFin: '2026-07-30', tipo: 'Permiso Especial', estado: 'Pendiente', comentarios: 'Solicitado por motivos familiares.', totalDias: 10 }
-    ];
-  });
-
   const [isVacacionesOpen, setIsVacacionesOpen] = useState(false);
   const [vacForm, setVacForm] = useState({
-    fechaInicio: new Date().toISOString().split('T')[0],
-    fechaFin: new Date().toISOString().split('T')[0],
-    tipo: 'Vacación Anual',
+    fechaInicio: todayLocal(),
+    fechaFin: todayLocal(),
+    tipo: 'Vacación Anual Regular',
     estado: 'Pendiente' as 'Pendiente' | 'Aprobado' | 'Gozado' | 'Rechazado',
     comentarios: ''
   });
-
-  React.useEffect(() => {
-    localStorage.setItem('taller_rod_pagos_sueldos', JSON.stringify(pagosSueldos));
-  }, [pagosSueldos]);
-
-  React.useEffect(() => {
-    localStorage.setItem('taller_rod_vacaciones', JSON.stringify(vacaciones));
-  }, [vacaciones]);
 
   const getCurrentMonthYear = () => {
     const meses = [
@@ -114,26 +130,70 @@ export function Empleados({
     return `${meses[d.getMonth()]} ${d.getFullYear()}`;
   };
 
-  const confirmPayment = (emp: Usuario) => {
+  const confirmPayment = async (emp: Usuario) => {
     const finalMonto = parseFloat(payAmount);
     if (isNaN(finalMonto) || finalMonto < 0) {
       alert("Por favor, ingrese un monto de pago válido mayor o igual a cero.");
       return;
     }
-
-    const nuevoPago: RegistroSueldo = {
-      id: `pay-${Date.now()}`,
-      empleadoId: emp.id,
-      monto: finalMonto,
-      mes: payMonth,
-      porcentaje: emp.porcentajeGanancia || 0,
-      fechaPago: new Date().toISOString().split('T')[0],
-      detalle: payDetail
-    };
-
-    setPagosSueldos(prev => [nuevoPago, ...prev]);
+    if (payMonth.trim().length < 2) {
+      alert('Indique el período o mes del pago.');
+      return;
+    }
+    if (isSaving) return;
+    setIsSaving(true);
+    const ok = await onRegistrarPago({ empleadoId: emp.id, monto: Math.round(finalMonto * 100) / 100, mes: payMonth.trim(), detalle: payDetail.trim() });
+    setIsSaving(false);
+    if (!ok) return;
     setIsPaying(false);
     alert(`Se ha registrado y guardado el pago de sueldo de $${finalMonto.toFixed(2)} correspondiente a ${payMonth} para ${emp.nombre}.`);
+  };
+
+  // Corrección y anulación de pagos ya registrados
+  const [editingPayId, setEditingPayId] = useState<string | null>(null);
+  const [editPay, setEditPay] = useState({ mes: '', monto: '', detalle: '' });
+  const [annulPayId, setAnnulPayId] = useState<string | null>(null);
+  const [annulReason, setAnnulReason] = useState('');
+
+  const startEditPay = (pay: RegistroSueldo) => {
+    setAnnulPayId(null);
+    setEditingPayId(pay.id);
+    setEditPay({ mes: pay.mes, monto: pay.monto.toFixed(2), detalle: pay.detalle });
+  };
+
+  const saveEditPay = async () => {
+    if (!editingPayId || isSaving) return;
+    const monto = parseFloat(editPay.monto);
+    if (isNaN(monto) || monto < 0) {
+      alert('Ingrese un monto válido mayor o igual a cero.');
+      return;
+    }
+    if (editPay.mes.trim().length < 2) {
+      alert('Indique el período o mes del pago.');
+      return;
+    }
+    setIsSaving(true);
+    const ok = await onEditarPago(editingPayId, { mes: editPay.mes.trim(), monto: Math.round(monto * 100) / 100, detalle: editPay.detalle.trim() });
+    setIsSaving(false);
+    if (ok) setEditingPayId(null);
+  };
+
+  const startAnnulPay = (id: string) => {
+    setEditingPayId(null);
+    setAnnulPayId(id);
+    setAnnulReason('');
+  };
+
+  const confirmAnnulPay = async () => {
+    if (!annulPayId || isSaving) return;
+    if (annulReason.trim().length < 3) {
+      alert('Indique el motivo de la anulación (mínimo 3 caracteres).');
+      return;
+    }
+    setIsSaving(true);
+    const ok = await onAnularPago(annulPayId, annulReason.trim());
+    setIsSaving(false);
+    if (ok) setAnnulPayId(null);
   };
 
   // Modals state
@@ -154,11 +214,16 @@ export function Empleados({
     cargo: 'Mecánico' as 'Administrador' | 'Recepcionista' | 'Mecánico' | 'Súper Usuario',
     sueldoBase: 400.00,
     porcentajeGanancia: 0,
-    fechaContratacion: new Date().toISOString().split('T')[0],
+    fechaContratacion: todayLocal(),
     tieneLicencia: true,
-    avatarUrl: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200',
+    avatarUrl: '',
     password: ''
   });
+
+  const formErrors = validateEmpleado(formData);
+  const formHasErrors = Object.values(formErrors).some(Boolean);
+  // Los errores se muestran bajo cada campo solo cuando ya tiene contenido, para no alarmar al abrir el formulario.
+  const showError = (field: keyof typeof formErrors) => (field === 'porcentajeGanancia' || formData[field] ? formErrors[field] : '');
 
   // Report Form state (Page 9: "Reporte - Marlon Chicas")
   const [reportNotes, setReportNotes] = useState('');
@@ -168,8 +233,8 @@ export function Empleados({
   const filteredEmpleados = empleados.filter(e => {
     const q = searchQuery.toLowerCase();
     return (
-      e.nombre.toLowerCase().includes(q) || 
-      e.telefono.includes(q) || 
+      e.nombre.toLowerCase().includes(q) ||
+      e.telefono.includes(q) ||
       e.cargo.toLowerCase().includes(q) ||
       (e.correo && e.correo.toLowerCase().includes(q))
     );
@@ -181,16 +246,16 @@ export function Empleados({
   const handleOpenAdd = () => {
     setFormData({
       nombre: '',
-      dui: '00000000-0', // default Page 7
+      dui: '',
       telefono: '',
       correo: '',
       cargo: 'Mecánico',
       sueldoBase: 400.00,
       porcentajeGanancia: 0,
-      fechaContratacion: new Date().toISOString().split('T')[0],
+      fechaContratacion: todayLocal(),
       tieneLicencia: true,
-      avatarUrl: 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200',
-      password: '' // default same as dui which we will populate in submit
+      avatarUrl: '',
+      password: ''
     });
     setIsAddOpen(true);
   };
@@ -199,16 +264,16 @@ export function Empleados({
     setSelectedEmp(emp);
     setFormData({
       nombre: emp.nombre,
-      dui: emp.dui,
-      telefono: emp.telefono,
+      dui: formatDui(emp.dui),
+      telefono: formatPhone(emp.telefono),
       correo: emp.correo || '',
       cargo: emp.cargo,
       sueldoBase: emp.sueldoBase,
       porcentajeGanancia: emp.porcentajeGanancia || 0,
       fechaContratacion: emp.fechaContratacion,
       tieneLicencia: emp.tieneLicencia,
-      avatarUrl: emp.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200',
-      password: emp.password || ''
+      avatarUrl: emp.avatarUrl || '',
+      password: ''
     });
     setIsEditOpen(true);
   };
@@ -222,137 +287,155 @@ export function Empleados({
 
   const handleOpenStats = (emp: Usuario) => {
     setSelectedEmp(emp);
+    setIsPaying(false);
+    setEditingPayId(null);
+    setAnnulPayId(null);
     setIsStatsOpen(true);
   };
 
   const handleOpenVacaciones = (emp: Usuario) => {
     setSelectedEmp(emp);
     setVacForm({
-      fechaInicio: new Date().toISOString().split('T')[0],
-      fechaFin: new Date().toISOString().split('T')[0],
-      tipo: 'Vacación Anual',
+      fechaInicio: todayLocal(),
+      fechaFin: todayLocal(),
+      tipo: 'Vacación Anual Regular',
       estado: 'Pendiente',
       comentarios: ''
     });
     setIsVacacionesOpen(true);
   };
 
-  const handleAddSubmit = (e: React.FormEvent) => {
+  const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formData.nombre || !formData.dui) return;
-
-    // Constraint checklist: "El cargo ADMIN solo lo puede configurar super usuario (root- pre asignado por nosotros)"
-    if (formData.cargo === 'Administrador' && !isSuperUser) {
-      alert('Error de Permisos: El cargo Administrador/Admin solo lo puede configurar un Súper Usuario.');
+    if (!formData.nombre.trim() || !formData.dui.trim() || isSaving) return;
+    if (formHasErrors) {
+      alert(Object.values(formErrors).filter(Boolean).join('\n'));
       return;
     }
 
-    onAddEmpleado({
-      id: `emp-${Date.now()}`,
-      nombre: formData.nombre,
-      dui: formData.dui,
-      telefono: formData.telefono || '2200-0000',
-      correo: formData.correo || undefined,
+    // "El cargo ADMIN solo lo puede configurar super usuario" (también lo valida el servidor).
+    if ((formData.cargo === 'Administrador' || formData.cargo === 'Súper Usuario') && !isSuperUser) {
+      alert('Error de Permisos: los cargos Administrador y Súper Usuario solo los asigna un Súper Usuario.');
+      return;
+    }
+    // La contraseña inicial es obligatoria y segura (antes era el DUI, fácil de adivinar).
+    if (!PASSWORD_RULE.test(formData.password)) {
+      alert(PASSWORD_HINT);
+      return;
+    }
+
+    setIsSaving(true);
+    const ok = await onAddEmpleado({
+      id: '',
+      nombre: formData.nombre.trim(),
+      dui: formData.dui.trim(),
+      telefono: formData.telefono.trim(),
+      correo: formData.correo.trim() || undefined,
       cargo: formData.cargo,
       sueldoBase: formData.sueldoBase,
       porcentajeGanancia: formData.porcentajeGanancia > 0 ? formData.porcentajeGanancia : undefined,
       fechaContratacion: formData.fechaContratacion,
       tieneLicencia: formData.tieneLicencia,
-      avatarUrl: formData.avatarUrl,
-      // Page 7 constraint: "contraseña será el mismo dui"
-      password: formData.password || formData.dui.replace('-', '')
-    });
+      avatarUrl: formData.avatarUrl || undefined
+    }, formData.password);
+    setIsSaving(false);
+    if (!ok) return;
 
     setIsAddOpen(false);
-    alert('Empleado agregado correctamente. Contraseña inicial por defecto asocida al DUI.');
+    alert('Empleado agregado correctamente. Entréguele su contraseña inicial de forma privada.');
   };
 
-  const handleEditSubmit = (e: React.FormEvent) => {
+  const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedEmp) return;
-
-    if (formData.cargo === 'Administrador' && selectedEmp.cargo !== 'Administrador' && !isSuperUser) {
-      alert('Error de Permisos: El cargo Administrador solo lo puede configurar un Súper Usuario.');
+    if (!selectedEmp || isSaving) return;
+    if (formHasErrors) {
+      alert(Object.values(formErrors).filter(Boolean).join('\n'));
       return;
     }
 
-    onUpdateEmpleado({
+    if ((formData.cargo === 'Administrador' || formData.cargo === 'Súper Usuario') && formData.cargo !== selectedEmp.cargo && !isSuperUser) {
+      alert('Error de Permisos: los cargos Administrador y Súper Usuario solo los asigna un Súper Usuario.');
+      return;
+    }
+    if (formData.password && !PASSWORD_RULE.test(formData.password)) {
+      alert(PASSWORD_HINT);
+      return;
+    }
+
+    setIsSaving(true);
+    const ok = await onUpdateEmpleado({
       ...selectedEmp,
-      nombre: formData.nombre,
-      dui: formData.dui,
-      telefono: formData.telefono,
-      correo: formData.correo || undefined,
+      nombre: formData.nombre.trim(),
+      dui: formData.dui.trim(),
+      telefono: formData.telefono.trim(),
+      correo: formData.correo.trim() || undefined,
       cargo: formData.cargo,
       sueldoBase: formData.sueldoBase,
       porcentajeGanancia: formData.porcentajeGanancia > 0 ? formData.porcentajeGanancia : undefined,
       fechaContratacion: formData.fechaContratacion,
       tieneLicencia: formData.tieneLicencia,
-      avatarUrl: formData.avatarUrl,
-      password: formData.password
-    });
+      avatarUrl: formData.avatarUrl || undefined
+    }, isSuperUser && formData.password ? formData.password : undefined);
+    setIsSaving(false);
+    if (!ok) return;
 
     setIsEditOpen(false);
     alert('Ficha editada correctamente.');
   };
 
-  const handleReportSubmit = (e: React.FormEvent) => {
+  const handleReportSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedEmp || !reportNotes.trim()) return;
+    if (!selectedEmp || !reportNotes.trim() || isSaving) return;
 
-    onAddReporte({
+    setIsSaving(true);
+    const ok = await onAddReporte({
       empleadoId: selectedEmp.id,
-      empleadoNombre: selectedEmp.nombre,
       tipo: reportType,
       resumen: `Reporte de cargo: ${selectedEmp.cargo}`,
-      notas: reportNotes
+      notas: reportNotes.trim()
     });
+    setIsSaving(false);
+    if (!ok) return;
 
     setIsReportOpen(false);
-    alert(`Nota guardada y sincronizada correctamente para ${selectedEmp.nombre}.`);
+    alert(`Nota guardada correctamente para ${selectedEmp.nombre}.`);
   };
 
-  const handleAddVacacionSubmit = (e: React.FormEvent) => {
+  const handleAddVacacionSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedEmp) return;
+    if (!selectedEmp || isSaving) return;
 
-    const start = new Date(vacForm.fechaInicio);
-    const end = new Date(vacForm.fechaFin);
-
-    if (end < start) {
+    if (vacForm.fechaFin < vacForm.fechaInicio) {
       alert("Error: La fecha de fin no puede ser anterior a la fecha de inicio.");
       return;
     }
 
-    const timeDiff = Math.abs(end.getTime() - start.getTime());
-    const totalDias = Math.ceil(timeDiff / (1000 * 60 * 60 * 24)) + 1;
-
-    const nuevaVac: RegistroVacacion = {
-      id: `vac-${Date.now()}`,
+    setIsSaving(true);
+    const ok = await onAddVacacion({
       empleadoId: selectedEmp.id,
-      empleadoNombre: selectedEmp.nombre,
       fechaInicio: vacForm.fechaInicio,
       fechaFin: vacForm.fechaFin,
       tipo: vacForm.tipo,
       estado: vacForm.estado,
-      comentarios: vacForm.comentarios || 'Sin observaciones adicionales.',
-      totalDias
-    };
+      comentarios: vacForm.comentarios.trim() || 'Sin observaciones adicionales.'
+    });
+    setIsSaving(false);
+    if (!ok) return;
 
-    setVacaciones(prev => [nuevaVac, ...prev]);
     setVacForm(prev => ({
       ...prev,
       comentarios: ''
     }));
-    alert(`Se ha registrado el período de vacaciones (${totalDias} días) para ${selectedEmp.nombre}.`);
+    alert(`Se ha registrado el período de vacaciones para ${selectedEmp.nombre}.`);
   };
 
-  const handleUpdateVacacionEstado = (id: string, nuevoEstado: 'Pendiente' | 'Aprobado' | 'Gozado' | 'Rechazado') => {
-    setVacaciones(prev => prev.map(vac => vac.id === id ? { ...vac, estado: nuevoEstado } : vac));
+  const handleUpdateVacacionEstado = (id: string, nuevoEstado: RegistroVacacion['estado']) => {
+    void onUpdateVacacionEstado(id, nuevoEstado);
   };
 
   const handleDeleteVacacion = (id: string) => {
     if (window.confirm("¿Está seguro de eliminar esta vacación o permiso registrado?")) {
-      setVacaciones(prev => prev.filter(vac => vac.id !== id));
+      void onDeleteVacacion(id);
     }
   };
 
@@ -360,13 +443,14 @@ export function Empleados({
   const getEmployeeStats = (emp: Usuario) => {
     // 1. Cars currently working on
     const assignedCars = vehiculos.filter(v => v.empleadoId === emp.id && v.estado !== 'Entregado');
-    
+
     // 2. Services processed on facturas where this mechanic was associated
     const clientAssignedCarsIds = vehiculos.filter(v => v.empleadoId === emp.id).map(v => v.id);
-    const assignedFacts = facturas.filter(f => f.vehiculoId && clientAssignedCarsIds.includes(f.vehiculoId) && f.estado === 'Activa');
-    
-    const serviceSalesTotal = assignedFacts.flatMap(f => f.items).reduce((acc, it) => acc + (it.precioUnitario * it.cantidad), 0);
-    
+    const currentMonth = todayLocal().slice(0, 7);
+    const assignedFacts = facturas.filter(f => f.vehiculoId && clientAssignedCarsIds.includes(f.vehiculoId) && f.estado === 'Activa' && f.fecha.startsWith(currentMonth));
+
+    const serviceSalesTotal = assignedFacts.flatMap(f => f.items).filter(it => it.tipo === 'Servicio').reduce((acc, it) => acc + (it.precioUnitario * it.cantidad), 0);
+
     // Sueldo estimado = Base + Bonificacion%
     const pct = emp.porcentajeGanancia || 0;
     const bonus = pct > 0 ? (serviceSalesTotal * pct) / 100 : 0;
@@ -374,6 +458,8 @@ export function Empleados({
 
     // Filter from our pagosSueldos state
     const payrollHistory = pagosSueldos.filter(pay => pay.empleadoId === emp.id);
+    // Los pagos anulados se muestran en el historial pero no suman.
+    const totalPaid = payrollHistory.filter(pay => !pay.anulado).reduce((acc, pay) => acc + pay.monto, 0);
 
     return {
       assignedCars,
@@ -381,9 +467,13 @@ export function Empleados({
       serviceSalesTotal,
       bonus,
       estimatedTotalWage,
-      payrollHistory
+      payrollHistory,
+      totalPaid
     };
   };
+
+  const selectedStats = isStatsOpen && selectedEmp ? getEmployeeStats(selectedEmp) : null;
+  const employeeVacations = selectedEmp ? vacaciones.filter(v => v.empleadoId === selectedEmp.id) : [];
 
   return (
     <div className="space-y-6 relative z-10">
@@ -402,7 +492,7 @@ export function Empleados({
         <button
           id="btn-open-add-empleado"
           onClick={handleOpenAdd}
-          className="flex items-center gap-1.5 text-xs font-black text-white bg-gradient-to-r from-orange-500 to-red-650 hover:brightness-105 px-4 py-3 rounded-xl shadow-lg shadow-orange-505/10 cursor-pointer uppercase tracking-wider scale-100 hover:scale-[1.02] active:scale-[0.98] transition-all"
+          className="flex items-center gap-1.5 text-xs font-black text-white bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-105 px-4 py-3 rounded-xl shadow-lg shadow-orange-505/10 cursor-pointer uppercase tracking-wider scale-100 hover:scale-[1.02] active:scale-[0.98] transition-all"
         >
           <Plus className="w-4 h-4" />
           <span>Agregar nuevo empleado</span>
@@ -432,7 +522,7 @@ export function Empleados({
           {filteredEmpleados.map((emp) => (
             <div key={emp.id} className="p-4 space-y-3 text-xs">
               <div className="flex items-center gap-3">
-                <img 
+                <img
                   src={emp.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200'}
                   alt={emp.nombre}
                   referrerPolicy="no-referrer"
@@ -488,7 +578,7 @@ export function Empleados({
                 <button
                   onClick={() => {
                     if (window.confirm(`¿Seguro de remover al empleado ${emp.nombre}?`)) {
-                      onDeleteEmpleado(emp.id);
+                      void onDeleteEmpleado(emp.id);
                     }
                   }}
                   className="p-2 text-red-600 hover:text-white bg-slate-950 hover:bg-red-600 border border-slate-800 rounded-xl transition-all cursor-pointer"
@@ -534,7 +624,7 @@ export function Empleados({
                   <tr key={emp.id} className="hover:bg-slate-850/30 transition-colors">
                     <td className="py-4 px-5">
                       <div className="flex items-center gap-3">
-                        <img 
+                        <img
                           src={emp.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=200'}
                           alt={emp.nombre}
                           referrerPolicy="no-referrer"
@@ -570,7 +660,7 @@ export function Empleados({
                     </td>
                     <td className="py-4 px-5 text-right">
                       <div className="flex items-center justify-end gap-1.5">
-                        
+
                         {/* Page 6 requested detail button: "Visualizar carros trabajando y estimación" */}
                         <button
                           onClick={() => handleOpenStats(emp)}
@@ -599,7 +689,7 @@ export function Empleados({
                         <button
                           onClick={() => {
                             if (window.confirm(`¿Seguro de remover al empleado ${emp.nombre}?`)) {
-                              onDeleteEmpleado(emp.id);
+                              void onDeleteEmpleado(emp.id);
                             }
                           }}
                           className="p-2 text-red-600 hover:text-white bg-slate-950 hover:bg-red-600 border border-slate-800 rounded-xl transition-all cursor-pointer"
@@ -631,7 +721,7 @@ export function Empleados({
       {isAddOpen && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-slate-900 rounded-3xl border border-slate-800 shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in duration-200 text-slate-200">
-            
+
             <div className="bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white p-5 flex justify-between items-center">
               <div>
                 <h3 className="font-display font-bold text-base flex items-center gap-2">
@@ -643,14 +733,14 @@ export function Empleados({
               <button onClick={() => setIsAddOpen(false)} className="text-white hover:opacity-80 cursor-pointer">✕</button>
             </div>
 
-            <form onSubmit={handleAddSubmit} className="p-6 space-y-4 max-h-[75vh] overflow-y-auto font-semibold text-xs text-slate-300">
-              
+            <form onSubmit={(e) => void handleAddSubmit(e)} className="p-6 space-y-4 max-h-[75vh] overflow-y-auto font-semibold text-xs text-slate-300">
+
               {/* Avatar / Foto de perfil */}
               <div className="flex justify-center">
                 <div className="relative inline-block group/avatar">
-                  <img 
-                    src={formData.avatarUrl} 
-                    alt="Avatar del empleado" 
+                  <img
+                    src={formData.avatarUrl || DEFAULT_AVATAR}
+                    alt="Avatar del empleado"
                     referrerPolicy="no-referrer"
                     className="w-20 h-20 rounded-full object-cover border-4 border-slate-800"
                   />
@@ -682,11 +772,14 @@ export function Empleados({
                   <input
                     type="text"
                     required
+                    inputMode="numeric"
+                    maxLength={10}
                     value={formData.dui}
-                    onChange={(e) => setFormData(prev => ({ ...prev, dui: e.target.value }))}
+                    onChange={(e) => setFormData(prev => ({ ...prev, dui: formatDui(e.target.value) }))}
                     placeholder="00000000-0"
                     className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono outline-none"
                   />
+                  {showError('dui') && <p className={fieldError}>{showError('dui')}</p>}
                 </div>
               </div>
 
@@ -694,29 +787,37 @@ export function Empleados({
                 <div>
                   <label className="block mb-1.5 text-slate-300">Número de teléfono</label>
                   <input
-                    type="text"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={9}
+                    placeholder="7000-0000"
                     value={formData.telefono}
-                    onChange={(e) => setFormData(prev => ({ ...prev, telefono: e.target.value }))}
-                    className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-medium outline-none"
+                    onChange={(e) => setFormData(prev => ({ ...prev, telefono: formatPhone(e.target.value) }))}
+                    className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono outline-none"
                   />
+                  {showError('telefono') && <p className={fieldError}>{showError('telefono')}</p>}
                 </div>
                 <div>
                   <label className="block mb-1.5 text-slate-300">Correo electrónico</label>
                   <input
                     type="email"
+                    maxLength={254}
                     placeholder="correo@ejemplo.com"
                     value={formData.correo}
-                    onChange={(e) => setFormData(prev => ({ ...prev, correo: e.target.value }))}
-                    className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 outlines-none font-medium outline-none"
+                    onChange={(e) => setFormData(prev => ({ ...prev, correo: e.target.value.replace(/\s/g, '') }))}
+                    className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-medium outline-none"
                   />
+                  {showError('correo') && <p className={fieldError}>{showError('correo')}</p>}
                 </div>
               </div>
 
               <div>
-                <label className="block mb-1.5 text-slate-300">Contraseña (Mismo DUI por defecto)</label>
+                <label className="block mb-1.5 text-slate-300">Contraseña inicial *</label>
                 <input
                   type="password"
-                  placeholder="Dejar vacío para usar DUI como clave"
+                  required
+                  autoComplete="new-password"
+                  placeholder="Mín. 8 caracteres, letras y números"
                   value={formData.password}
                   onChange={(e) => setFormData(prev => ({ ...prev, password: e.target.value }))}
                   className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 outline-none font-mono"
@@ -736,12 +837,15 @@ export function Empleados({
                   />
                 </div>
                 <div>
-                  <label className="block mb-1.5 text-slate-300">Porcentaje de ganancia (%)</label>
+                  <label className="block mb-1.5 text-slate-300">Porcentaje de ganancia (0-100 %)</label>
                   <input
                     type="number"
+                    min={0}
+                    max={100}
+                    step="0.01"
                     placeholder="Opcional"
                     value={formData.porcentajeGanancia}
-                    onChange={(e) => setFormData(prev => ({ ...prev, porcentajeGanancia: parseInt(e.target.value) || 0 }))}
+                    onChange={(e) => setFormData(prev => ({ ...prev, porcentajeGanancia: clampPercent(e.target.value) }))}
                     className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 outline-none font-mono font-bold"
                   />
                 </div>
@@ -813,7 +917,7 @@ export function Empleados({
       {isEditOpen && selectedEmp && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-slate-900 rounded-3xl border border-slate-800 shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in duration-200 text-slate-200">
-            
+
             <div className="bg-slate-950 text-white p-5 flex justify-between items-center border-b border-slate-800">
               <div>
                 <h3 className="font-display font-bold text-base flex items-center gap-2">
@@ -824,14 +928,14 @@ export function Empleados({
               <button onClick={() => setIsEditOpen(false)} className="text-slate-400 hover:text-violet-600 cursor-pointer">✕</button>
             </div>
 
-            <form onSubmit={handleEditSubmit} className="p-6 space-y-4 max-h-[75vh] overflow-y-auto font-semibold text-xs text-slate-300">
-              
+            <form onSubmit={(e) => void handleEditSubmit(e)} className="p-6 space-y-4 max-h-[75vh] overflow-y-auto font-semibold text-xs text-slate-300">
+
               {/* Avatar / Foto de perfil */}
               <div className="flex justify-center">
                 <div className="relative inline-block group/avatar">
-                  <img 
-                    src={formData.avatarUrl} 
-                    alt="Avatar del empleado" 
+                  <img
+                    src={formData.avatarUrl || DEFAULT_AVATAR}
+                    alt="Avatar del empleado"
                     referrerPolicy="no-referrer"
                     className="w-20 h-20 rounded-full object-cover border-4 border-slate-800"
                   />
@@ -862,10 +966,14 @@ export function Empleados({
                   <input
                     type="text"
                     required
+                    inputMode="numeric"
+                    maxLength={10}
+                    placeholder="00000000-0"
                     value={formData.dui}
-                    onChange={(e) => setFormData(prev => ({ ...prev, dui: e.target.value }))}
+                    onChange={(e) => setFormData(prev => ({ ...prev, dui: formatDui(e.target.value) }))}
                     className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono outline-none text-slate-100"
                   />
+                  {showError('dui') && <p className={fieldError}>{showError('dui')}</p>}
                 </div>
               </div>
 
@@ -873,28 +981,34 @@ export function Empleados({
                 <div>
                   <label className="block mb-1 text-slate-300">Número de teléfono</label>
                   <input
-                    type="text"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={9}
+                    placeholder="7000-0000"
                     value={formData.telefono}
-                    onChange={(e) => setFormData(prev => ({ ...prev, telefono: e.target.value }))}
-                    className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-semibold outline-none text-slate-100"
+                    onChange={(e) => setFormData(prev => ({ ...prev, telefono: formatPhone(e.target.value) }))}
+                    className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 font-mono outline-none text-slate-100"
                   />
+                  {showError('telefono') && <p className={fieldError}>{showError('telefono')}</p>}
                 </div>
                 <div>
                   <label className="block mb-1 text-slate-300">Correo electrónico</label>
                   <input
                     type="email"
+                    maxLength={254}
                     placeholder="correo@ejemplo.com"
                     value={formData.correo}
-                    onChange={(e) => setFormData(prev => ({ ...prev, correo: e.target.value }))}
+                    onChange={(e) => setFormData(prev => ({ ...prev, correo: e.target.value.replace(/\s/g, '') }))}
                     className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 outline-none text-slate-100 font-semibold"
                   />
+                  {showError('correo') && <p className={fieldError}>{showError('correo')}</p>}
                 </div>
               </div>
 
               <div>
                 {/* Page 8 constraint: No se podrá editar contraseña desde admin solo super usuario */}
                 <label className="block mb-1 text-slate-300 flex items-center gap-1">
-                  Contraseña 
+                  Contraseña
                   {!isSuperUser && <LockKeyhole className="w-3 h-3 text-red-500" aria-label="Bloqueado para Administrador" />}
                 </label>
                 <input
@@ -902,7 +1016,7 @@ export function Empleados({
                   disabled={!isSuperUser}
                   value={formData.password}
                   onChange={(e) => setFormData(prev => ({ ...prev, password: e.target.value }))}
-                  placeholder={!isSuperUser ? "Solo sugerido para Súper Usuario" : "Editar clave"}
+                  placeholder={!isSuperUser ? "Solo un Súper Usuario puede cambiarla" : "Dejar vacío para no cambiarla"}
                   className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 outline-none font-mono disabled:opacity-40"
                 />
               </div>
@@ -920,11 +1034,14 @@ export function Empleados({
                   />
                 </div>
                 <div>
-                  <label className="block mb-1 text-slate-300">Porcentaje de ganancia</label>
+                  <label className="block mb-1 text-slate-300">Porcentaje de ganancia (0-100 %)</label>
                   <input
                     type="number"
+                    min={0}
+                    max={100}
+                    step="0.01"
                     value={formData.porcentajeGanancia}
-                    onChange={(e) => setFormData(prev => ({ ...prev, porcentajeGanancia: parseInt(e.target.value) || 0 }))}
+                    onChange={(e) => setFormData(prev => ({ ...prev, porcentajeGanancia: clampPercent(e.target.value) }))}
                     className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 outline-none font-mono font-bold"
                   />
                 </div>
@@ -995,7 +1112,7 @@ export function Empleados({
       {isReportOpen && selectedEmp && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-slate-900 rounded-3xl border border-slate-800 shadow-2xl w-full max-w-md overflow-hidden animate-in fade-in duration-200 text-slate-200">
-            
+
             <div className="bg-gradient-to-r from-red-600 to-rose-600 text-white p-5 flex justify-between items-center bg-red-600">
               <div className="flex items-center gap-2">
                 <UserX className="w-5 h-5 animate-bounce text-white" />
@@ -1006,8 +1123,8 @@ export function Empleados({
               <button onClick={() => setIsReportOpen(false)} className="text-white hover:opacity-80 cursor-pointer">✕</button>
             </div>
 
-            <form onSubmit={handleReportSubmit} className="p-6 space-y-4">
-              
+            <form onSubmit={(e) => void handleReportSubmit(e)} className="p-6 space-y-4">
+
               <div className="bg-slate-950 p-4 rounded-xl border border-slate-850 text-xs text-slate-300 space-y-1">
                 <p><span className="font-bold text-slate-500">Nombre:</span> <span className="text-white font-semibold">{selectedEmp.nombre}</span></p>
                 <p><span className="font-bold text-slate-500">Teléfono:</span> <span className="text-white font-mono">{selectedEmp.telefono}</span></p>
@@ -1051,7 +1168,7 @@ export function Empleados({
                 </button>
                 <button
                   type="submit"
-                  className="text-xs font-black text-white bg-red-650 hover:bg-red-500 rounded-xl px-5 py-2.5 shadow-md cursor-pointer uppercase tracking-wider transition-all"
+                  className="text-xs font-black text-white bg-red-600 hover:bg-red-500 rounded-xl px-5 py-2.5 shadow-md cursor-pointer uppercase tracking-wider transition-all"
                 >
                   Guardar reporte
                 </button>
@@ -1064,42 +1181,40 @@ export function Empleados({
       )}
 
 
-      {/* Modal 4: Visualizar Carga de Trabajo y Nómina (Page 6 bullet instruction logs) */}
-      {isStatsOpen && selectedEmp && (
+      {/* Modal 4: Carga de trabajo, sueldo estimado e historial de pagos */}
+      {isStatsOpen && selectedEmp && selectedStats && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl border border-slate-100 shadow-2xl w-full max-w-xl overflow-hidden animate-in fade-in zoom-in-95 duration-200">
-            
-            <div className="bg-slate-900 text-white p-5 flex justify-between items-center">
+          <div className="bg-slate-900 rounded-3xl border border-slate-800 shadow-2xl w-full max-w-xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 text-slate-200">
+
+            <div className="bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white p-5 flex justify-between items-center">
               <div>
                 <h3 className="font-display font-bold text-base flex items-center gap-1.5">
                   <Wrench className="w-5 h-5 text-orange-400" />
                   Carga de Trabajo y Salario Estimado
                 </h3>
-                <p className="text-[11px] text-slate-300">Monitoreo específico de comisiones y vehículos activos.</p>
+                <p className="text-[11px] opacity-90 mt-0.5">Vehículos activos, comisiones del mes y pagos registrados.</p>
               </div>
-              <button onClick={() => setIsStatsOpen(false)} className="text-slate-400 hover:text-violet-600">✕</button>
+              <button onClick={() => setIsStatsOpen(false)} className="text-white hover:opacity-80 cursor-pointer" aria-label="Cerrar">✕</button>
             </div>
 
-            <div className="p-6 space-y-6 max-h-[70vh] overflow-y-auto">
-              
-              {/* Employee wages overview */}
-              <div className="flex gap-4">
-                <img 
-                  src={selectedEmp.avatarUrl} 
-                  alt="" 
+            <div className="p-6 space-y-5 max-h-[70vh] overflow-y-auto text-xs">
+
+              <div className="flex gap-4 items-center">
+                <img
+                  src={selectedEmp.avatarUrl || DEFAULT_AVATAR}
+                  alt=""
                   referrerPolicy="no-referrer"
-                  className="w-16 h-16 rounded-xl object-cover border border-slate-200 shadow-xs"
+                  className="w-16 h-16 rounded-xl object-cover border border-slate-800"
                 />
                 <div>
-                  <h4 className="text-sm font-bold text-slate-800">{selectedEmp.nombre}</h4>
-                  <p className="text-xs text-slate-450 font-semibold">{selectedEmp.cargo}</p>
-                  
-                  <div className="flex items-center gap-2 mt-2">
-                    <span className="text-[10px] bg-slate-100 text-slate-500 font-bold px-2 py-0.5 rounded">
-                      Sueldo Base: ${selectedEmp.sueldoBase}
+                  <h4 className="text-sm font-bold text-slate-100">{selectedEmp.nombre}</h4>
+                  <p className="text-xs text-slate-500 font-semibold">{selectedEmp.cargo}</p>
+                  <div className="flex flex-wrap items-center gap-2 mt-2">
+                    <span className="text-[10px] bg-slate-950 text-slate-300 border border-slate-800 font-bold px-2 py-0.5 rounded">
+                      Sueldo base: ${selectedEmp.sueldoBase.toFixed(2)}
                     </span>
-                    {selectedEmp.porcentajeGanancia && (
-                      <span className="text-[10px] bg-orange-50 text-orange-700 font-bold px-2 py-0.5 rounded border border-orange-100">
+                    {!!selectedEmp.porcentajeGanancia && (
+                      <span className="text-[10px] bg-orange-50 text-orange-700 font-bold px-2 py-0.5 rounded border border-orange-200">
                         {selectedEmp.porcentajeGanancia}% de ganancia
                       </span>
                     )}
@@ -1107,175 +1222,288 @@ export function Empleados({
                 </div>
               </div>
 
-              {/* Page 6: Ver que carros están trabajando */}
-              <div className="border-t border-slate-100 pt-4 space-y-3">
-                <h5 className="font-display font-semibold text-xs text-slate-700 uppercase tracking-widest flex items-center gap-1">
-                  🚗 Vehículos asignados trabajando actualmente:
+              <section className="border-t border-slate-800 pt-4 space-y-3">
+                <h5 className="font-display font-bold text-[11px] text-slate-300 uppercase tracking-widest flex items-center gap-1.5">
+                  <Car className="w-4 h-4 text-slate-500" />
+                  Vehículos asignados trabajando actualmente
                 </h5>
-
                 <div className="space-y-2">
-                  {getEmployeeStats(selectedEmp).assignedCars.map(veh => (
-                    <div key={veh.id} className="bg-slate-50 p-3 rounded-xl border border-slate-200 flex justify-between items-center text-xs">
+                  {selectedStats.assignedCars.map(veh => (
+                    <div key={veh.id} className="bg-slate-950 p-3 rounded-xl border border-slate-800 flex justify-between items-center gap-3">
                       <div>
-                        <p className="font-bold text-slate-800">{veh.marca} {veh.modelo}</p>
-                        <p className="text-[10px] text-slate-500 font-mono mt-0.5">Placa: [{veh.placa}] • Ingreso: {veh.fechaIngreso}</p>
+                        <p className="font-bold text-slate-100">{veh.marca} {veh.modelo}</p>
+                        <p className="text-[10px] text-slate-500 font-mono mt-0.5">Placa: {veh.placa || 'En trámite'} • Ingreso: {veh.fechaIngreso}</p>
                       </div>
-                      <span className="px-2 py-1 rounded-full text-[10px] font-bold bg-amber-50 text-amber-700">
+                      <span className="px-2 py-1 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800 border border-amber-200 shrink-0">
                         {veh.estado}
                       </span>
                     </div>
                   ))}
-
-                  {getEmployeeStats(selectedEmp).assignedCars.length === 0 && (
-                    <p className="text-xs text-slate-400 italic text-center py-4 bg-slate-50 rounded-xl border border-dashed border-slate-200">
+                  {selectedStats.assignedCars.length === 0 && (
+                    <p className="text-slate-500 italic text-center py-4 bg-slate-950 rounded-xl border border-dashed border-slate-800">
                       Sin tareas o vehículos activos asignados.
                     </p>
                   )}
                 </div>
-              </div>
+              </section>
 
-              {/* Page 6: Sueldo estimado con porcentaje */}
-              <div className="border-t border-slate-100 pt-4 bg-orange-50/20 p-4 rounded-xl border border-orange-100">
-                <h5 className="font-display font-semibold text-xs text-slate-700 uppercase tracking-widest flex items-center gap-1 mb-2">
+              <section className="rounded-2xl border border-orange-200 bg-orange-50/60 p-4 space-y-3">
+                <h5 className="font-display font-bold text-[11px] text-slate-300 uppercase tracking-widest flex items-center gap-1.5">
                   <DollarSign className="w-4 h-4 text-orange-500" />
-                  Sueldo estimado de comisiones mes actual:
+                  Sueldo estimado del mes actual
                 </h5>
 
-                <div className="grid grid-cols-2 gap-4 text-xs font-semibold text-slate-650">
+                <div className="grid grid-cols-2 gap-4 font-semibold">
                   <div>
-                    <span className="text-slate-500 block">Sueldo Base asegurado:</span>
-                    <span className="font-bold font-mono text-slate-800">${selectedEmp.sueldoBase.toFixed(2)}</span>
+                    <span className="text-slate-500 block">Sueldo base asegurado</span>
+                    <span className="font-bold font-mono text-slate-100 text-sm">${selectedEmp.sueldoBase.toFixed(2)}</span>
                   </div>
                   <div>
                     <span className="text-slate-500 block">
-                      Comisiones {selectedEmp.porcentajeGanancia || 0}% sobre servicios (${getEmployeeStats(selectedEmp).serviceSalesTotal.toFixed(2)}):
+                      Comisión {selectedEmp.porcentajeGanancia || 0}% sobre servicios (${selectedStats.serviceSalesTotal.toFixed(2)})
                     </span>
-                    <span className="font-black font-mono text-emerald-600">
-                      +${getEmployeeStats(selectedEmp).bonus.toFixed(2)}
-                    </span>
+                    <span className="font-black font-mono text-emerald-700 text-sm">+${selectedStats.bonus.toFixed(2)}</span>
                   </div>
                 </div>
 
-                <div className="border-t border-dashed border-orange-200 pt-2.5 mt-2.5 space-y-3">
-                  <div className="flex justify-between items-center text-xs">
-                    <span className="font-bold text-slate-700">SUELDO LIQUIDADO ESTIMADO:</span>
-                    <span className="text-base font-mono font-black text-slate-900 border-b-2 border-orange-500">
-                      ${getEmployeeStats(selectedEmp).estimatedTotalWage.toFixed(2)}
-                    </span>
-                  </div>
+                <div className="border-t border-dashed border-orange-200 pt-3 flex justify-between items-center">
+                  <span className="font-bold text-slate-200">SUELDO LIQUIDADO ESTIMADO</span>
+                  <span className="text-base font-mono font-black text-slate-100 border-b-2 border-orange-500">
+                    ${selectedStats.estimatedTotalWage.toFixed(2)}
+                  </span>
+                </div>
 
-                  {isPaying ? (
-                    <div className="bg-white border border-emerald-200 p-3 rounded-xl space-y-3 shadow-md animate-in slide-in-from-top-2 duration-200">
-                      <div className="flex justify-between items-center pb-2 border-b border-emerald-150">
-                        <h6 className="text-[10px] font-bold text-emerald-800 uppercase tracking-widest">Proceder a Pagar Nómina</h6>
-                        <span className="text-[10px] text-slate-500 font-medium">Sugerido: ${getEmployeeStats(selectedEmp).estimatedTotalWage.toFixed(2)}</span>
+                {isPaying ? (
+                  <div className="bg-slate-900 border border-emerald-200 p-3 rounded-xl space-y-3 shadow-sm">
+                    <div className="flex justify-between items-center pb-2 border-b border-emerald-100">
+                      <h6 className="text-[10px] font-bold text-emerald-800 uppercase tracking-widest">Registrar pago de nómina</h6>
+                      <span className="text-[10px] text-slate-500 font-medium">Sugerido: ${selectedStats.estimatedTotalWage.toFixed(2)}</span>
+                    </div>
+
+                    <div>
+                      <label className={fieldLabel}>Monto real del pago ($) *</label>
+                      <input
+                        type="number"
+                        step="0.01"
+                        min="0"
+                        required
+                        value={payAmount}
+                        onChange={(e) => setPayAmount(e.target.value)}
+                        className={`${fieldInput} font-mono font-bold`}
+                        placeholder="Monto a pagar"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className={fieldLabel}>Período / Mes *</label>
+                        <input
+                          type="text"
+                          maxLength={30}
+                          value={payMonth}
+                          onChange={(e) => setPayMonth(e.target.value)}
+                          className={fieldInput}
+                          placeholder="Ej. Junio 2026"
+                        />
                       </div>
-                      
-                      <div className="space-y-2.5 text-left">
+                      <div>
+                        <label className={fieldLabel}>Concepto o detalle</label>
+                        <input
+                          type="text"
+                          maxLength={1000}
+                          value={payDetail}
+                          onChange={(e) => setPayDetail(e.target.value)}
+                          className={fieldInput}
+                          placeholder="Detalle..."
+                        />
+                      </div>
+                    </div>
+
+                    <div className="flex gap-2 justify-end pt-1">
+                      <button type="button" onClick={() => setIsPaying(false)} className={btnSecondary}>
+                        Cancelar
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void confirmPayment(selectedEmp)}
+                        disabled={isSaving}
+                        className="text-[11px] font-black text-white bg-emerald-600 hover:bg-emerald-700 disabled:opacity-60 px-3.5 py-1.5 rounded-lg shadow-sm transition-colors cursor-pointer uppercase tracking-wider"
+                      >
+                        Guardar pago
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setIsPaying(true);
+                      setPayMonth(getCurrentMonthYear());
+                      setPayDetail(`Sueldo base + comisiones por servicios de ${getCurrentMonthYear()}`);
+                      setPayAmount(selectedStats.estimatedTotalWage.toFixed(2));
+                    }}
+                    className="w-full bg-emerald-600 hover:bg-emerald-700 transition-all text-white font-bold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-emerald-500/15 cursor-pointer uppercase tracking-wider"
+                  >
+                    <DollarSign className="w-3.5 h-3.5" />
+                    Registrar pago de sueldo
+                  </button>
+                )}
+              </section>
+
+              <section className="border-t border-slate-800 pt-4 space-y-3">
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <h5 className="font-display font-bold text-[11px] text-slate-300 uppercase tracking-widest flex items-center gap-1.5">
+                    <CreditCard className="w-4 h-4 text-slate-500" />
+                    Historial de sueldos pagados
+                  </h5>
+                  <span className="text-[10px] font-bold text-emerald-800 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full font-mono">
+                    Total pagado: ${selectedStats.totalPaid.toFixed(2)}
+                  </span>
+                </div>
+
+                <div className="space-y-2">
+                  {selectedStats.payrollHistory.map((pay) => editingPayId === pay.id ? (
+                    <div key={pay.id} className="p-3 rounded-xl border border-violet-300 bg-slate-900 space-y-2.5">
+                      <h6 className="text-[10px] font-bold text-slate-300 uppercase tracking-widest">Editar pago</h6>
+                      <div className="grid grid-cols-2 gap-2">
                         <div>
-                          <label className="block text-[9px] font-bold text-slate-500 mb-1">Monto Real del Pago ($) *</label>
+                          <label className={fieldLabel}>Monto ($) *</label>
                           <input
                             type="number"
                             step="0.01"
-                            required
-                            value={payAmount}
-                            onChange={(e) => setPayAmount(e.target.value)}
-                            className="w-full text-xs bg-emerald-50/50 border border-emerald-200 text-slate-900 rounded-lg p-2 outline-none focus:border-emerald-500 font-bold font-mono"
-                            placeholder="Monto a pagar"
+                            min="0"
+                            value={editPay.monto}
+                            onChange={(e) => setEditPay(prev => ({ ...prev, monto: e.target.value }))}
+                            className={`${fieldInput} font-mono font-bold`}
                           />
-                          <p className="text-[9px] text-slate-450 mt-0.5 font-medium">
-                            * El monto estimado sugerido es <span className="font-bold font-mono text-emerald-600">${getEmployeeStats(selectedEmp).estimatedTotalWage.toFixed(2)}</span>
-                          </p>
                         </div>
-
-                        <div className="grid grid-cols-2 gap-2">
-                          <div>
-                            <label className="block text-[9px] font-bold text-slate-500 mb-1">Período / Mes:</label>
-                            <input
-                              type="text"
-                              value={payMonth}
-                              onChange={(e) => setPayMonth(e.target.value)}
-                              className="w-full text-xs bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2 outline-none focus:border-emerald-500 font-semibold"
-                              placeholder="Ej. Junio 2026"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[9px] font-bold text-slate-500 mb-1">Concepto o Detalle:</label>
-                            <input
-                              type="text"
-                              value={payDetail}
-                              onChange={(e) => setPayDetail(e.target.value)}
-                              className="w-full text-xs bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2 outline-none focus:border-emerald-500 font-semibold"
-                              placeholder="Detalle..."
-                            />
-                          </div>
+                        <div>
+                          <label className={fieldLabel}>Período / Mes *</label>
+                          <input
+                            type="text"
+                            maxLength={30}
+                            value={editPay.mes}
+                            onChange={(e) => setEditPay(prev => ({ ...prev, mes: e.target.value }))}
+                            className={fieldInput}
+                          />
                         </div>
                       </div>
-
-                      <div className="flex gap-2 justify-end pt-1">
+                      <div>
+                        <label className={fieldLabel}>Concepto o detalle</label>
+                        <input
+                          type="text"
+                          maxLength={1000}
+                          value={editPay.detalle}
+                          onChange={(e) => setEditPay(prev => ({ ...prev, detalle: e.target.value }))}
+                          className={fieldInput}
+                        />
+                      </div>
+                      <div className="flex justify-end gap-2">
+                        <button type="button" onClick={() => setEditingPayId(null)} className={btnSecondary}>Cancelar</button>
                         <button
                           type="button"
-                          onClick={() => setIsPaying(false)}
-                          className="text-[10px] font-bold text-slate-400 hover:text-slate-600 px-2.5 py-1.5 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
+                          onClick={() => void saveEditPay()}
+                          disabled={isSaving}
+                          className="text-[11px] font-black text-white bg-violet-600 hover:bg-violet-700 disabled:opacity-60 px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer uppercase tracking-wider"
                         >
-                          Cancelar
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => confirmPayment(selectedEmp)}
-                          className="text-[10px] font-black text-white bg-emerald-600 hover:bg-emerald-650 px-3.5 py-1.5 rounded-lg shadow-sm transition-colors cursor-pointer uppercase tracking-wider"
-                        >
-                          Guardar Pago
+                          Guardar cambios
                         </button>
                       </div>
                     </div>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setIsPaying(true);
-                        setPayMonth(getCurrentMonthYear());
-                        setPayDetail(`Sueldo base + comisiones por servicios de ${getCurrentMonthYear()}`);
-                        setPayAmount(getEmployeeStats(selectedEmp).estimatedTotalWage.toFixed(2));
-                      }}
-                      className="w-full bg-emerald-600 hover:bg-emerald-650 active:scale-98 transition-all text-white font-bold text-xs py-2 px-3 rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-emerald-500/15 cursor-pointer uppercase tracking-wider"
-                    >
-                      <DollarSign className="w-3.5 h-3.5" />
-                      Registrar Pago de Sueldo
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {/* Page 6: Historial de sus sueldos */}
-              <div className="border-t border-slate-100 pt-4 space-y-3">
-                <h5 className="font-display font-semibold text-xs text-slate-700 uppercase tracking-widest flex items-center gap-1">
-                  <CreditCard className="w-4 h-4 text-slate-500" />
-                  Historial de sus sueldos pagados (Meses previos):
-                </h5>
-
-                <div className="space-y-2">
-                  {getEmployeeStats(selectedEmp).payrollHistory.map((pay) => (
-                    <div key={pay.id} className="p-3 rounded-xl bg-slate-50 border border-slate-150 flex justify-between items-start text-xs gap-4">
-                      <div>
-                        <p className="font-bold text-slate-800">{pay.mes}</p>
-                        <p className="text-[10px] text-slate-500 mt-1">{pay.detalle}</p>
-                        <p className="text-[10px] text-slate-400 font-mono mt-0.5">Pagado el: {pay.fechaPago}</p>
+                    <div key={pay.id} className={`p-3 rounded-xl border ${pay.anulado ? 'bg-rose-50/60 border-rose-200' : 'bg-slate-950 border-slate-800'}`}>
+                      <div className="flex justify-between items-start gap-3">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <p className={`font-bold ${pay.anulado ? 'text-slate-500 line-through' : 'text-slate-100'}`}>{pay.mes}</p>
+                            {pay.anulado && (
+                              <span className="text-[9px] font-extrabold uppercase tracking-wider bg-rose-100 text-rose-800 border border-rose-200 px-1.5 py-0.5 rounded-full">
+                                Anulado
+                              </span>
+                            )}
+                          </div>
+                          {pay.detalle && <p className="text-[11px] text-slate-300 mt-1">{pay.detalle}</p>}
+                          <p className="text-[10px] text-slate-500 font-mono mt-1">
+                            Pagado el {pay.fechaPago}{pay.registradoPor ? ` • por ${pay.registradoPor}` : ''}
+                          </p>
+                          {pay.anulado && (
+                            <p className="text-[10px] text-rose-700 mt-1 font-semibold">
+                              Anulado el {pay.fechaAnulacion}{pay.anuladoPor ? ` por ${pay.anuladoPor}` : ''}: {pay.motivoAnulacion}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex flex-col items-end gap-2 shrink-0">
+                          <span className={`font-mono font-black text-sm ${pay.anulado ? 'text-slate-500 line-through' : 'text-slate-100'}`}>
+                            ${pay.monto.toFixed(2)}
+                          </span>
+                          {!pay.anulado && (
+                            <div className="flex gap-1">
+                              <button
+                                type="button"
+                                onClick={() => startEditPay(pay)}
+                                className="p-1.5 text-slate-500 hover:text-violet-600 bg-slate-900 border border-slate-800 hover:border-violet-300 rounded-lg transition-colors cursor-pointer"
+                                title="Editar pago"
+                              >
+                                <Edit3 className="w-3.5 h-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => startAnnulPay(pay.id)}
+                                className="p-1.5 text-slate-500 hover:text-rose-600 bg-slate-900 border border-slate-800 hover:border-rose-300 rounded-lg transition-colors cursor-pointer"
+                                title="Anular pago"
+                              >
+                                <Ban className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          )}
+                        </div>
                       </div>
-                      <span className="font-mono font-black text-slate-705 shrink-0">
-                        ${pay.monto.toFixed(2)}
-                      </span>
+
+                      {annulPayId === pay.id && (
+                        <div className="mt-3 pt-3 border-t border-dashed border-rose-200 space-y-2">
+                          <label className={fieldLabel}>Motivo de la anulación *</label>
+                          <input
+                            type="text"
+                            maxLength={255}
+                            autoFocus
+                            value={annulReason}
+                            onChange={(e) => setAnnulReason(e.target.value)}
+                            placeholder="Ej. Monto digitado incorrectamente"
+                            className={fieldInput}
+                          />
+                          <p className="text-[10px] text-slate-500">
+                            El pago quedará en el historial marcado como anulado y dejará de sumar al total pagado.
+                          </p>
+                          <div className="flex justify-end gap-2">
+                            <button type="button" onClick={() => setAnnulPayId(null)} className={btnSecondary}>Cancelar</button>
+                            <button
+                              type="button"
+                              onClick={() => void confirmAnnulPay()}
+                              disabled={isSaving}
+                              className="text-[11px] font-black text-white bg-rose-600 hover:bg-rose-700 disabled:opacity-60 px-3.5 py-1.5 rounded-lg transition-colors cursor-pointer uppercase tracking-wider"
+                            >
+                              Confirmar anulación
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   ))}
+
+                  {selectedStats.payrollHistory.length === 0 && (
+                    <p className="text-slate-500 italic text-center py-4 bg-slate-950 rounded-xl border border-dashed border-slate-800">
+                      Aún no hay pagos registrados para este empleado.
+                    </p>
+                  )}
                 </div>
-              </div>
+              </section>
 
             </div>
 
-            <div className="p-4 bg-slate-50 border-t border-slate-200 text-right">
+            <div className="p-4 bg-slate-950 border-t border-slate-800 text-right">
               <button
                 onClick={() => setIsStatsOpen(false)}
-                className="bg-slate-800 hover:bg-black text-white rounded-xl text-xs font-bold px-4 py-2 cursor-pointer"
+                className="bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-xs font-bold px-5 py-2 cursor-pointer transition-colors"
               >
                 Cerrar consulta
               </button>
@@ -1289,87 +1517,82 @@ export function Empleados({
       {/* Modal 5: Registro de Vacaciones y Descansos */}
       {isVacacionesOpen && selectedEmp && (
         <div className="fixed inset-0 bg-black/60 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl border border-slate-150 shadow-2xl w-full max-w-3xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 text-slate-800">
-            
-            {/* Header */}
-            <div className="bg-slate-900 text-white p-5 flex justify-between items-center">
+          <div className="bg-slate-900 rounded-3xl border border-slate-800 shadow-2xl w-full max-w-3xl overflow-hidden animate-in fade-in zoom-in-95 duration-200 text-slate-200">
+
+            <div className="bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white p-5 flex justify-between items-center">
               <div>
-                <h3 className="font-display font-bold text-base flex items-center gap-2 text-white">
-                  <Calendar className="w-5 h-5 text-violet-400" />
+                <h3 className="font-display font-bold text-base flex items-center gap-2">
+                  <Calendar className="w-5 h-5" />
                   Registro de Vacaciones y Permisos
                 </h3>
-                <p className="text-[11px] text-slate-350">
+                <p className="text-[11px] opacity-90 mt-0.5">
                   Control interno de días, solicitudes de descanso y licencias del personal.
                 </p>
               </div>
-              <button 
-                onClick={() => setIsVacacionesOpen(false)} 
-                className="text-slate-400 hover:text-violet-600 font-bold cursor-pointer text-sm"
-              >
-                ✕
-              </button>
+              <button onClick={() => setIsVacacionesOpen(false)} className="text-white hover:opacity-80 cursor-pointer" aria-label="Cerrar">✕</button>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-12 max-h-[72vh] overflow-y-auto divide-y md:divide-y-0 md:divide-x divide-slate-100">
-              
-              {/* Left Column: Form to request a new Vacation */}
+            <div className="grid grid-cols-1 md:grid-cols-12 max-h-[72vh] overflow-y-auto divide-y md:divide-y-0 md:divide-x divide-slate-800">
+
+              {/* Formulario para registrar un nuevo período */}
               <div className="md:col-span-5 p-6 space-y-4">
-                <div className="flex gap-3 pb-3 border-b border-slate-100">
-                  <img 
-                    src={selectedEmp.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=250'} 
-                    alt="" 
+                <div className="flex gap-3 items-center pb-3 border-b border-slate-800">
+                  <img
+                    src={selectedEmp.avatarUrl || DEFAULT_AVATAR}
+                    alt=""
                     referrerPolicy="no-referrer"
-                    className="w-10 h-10 rounded-lg object-cover border border-slate-200 shadow-xs"
+                    className="w-10 h-10 rounded-lg object-cover border border-slate-800"
                   />
                   <div>
-                    <h4 className="text-xs font-bold text-slate-850 leading-tight">{selectedEmp.nombre}</h4>
-                    <p className="text-[10px] text-slate-450 font-bold mt-0.5">{selectedEmp.cargo}</p>
+                    <h4 className="text-xs font-bold text-slate-100 leading-tight">{selectedEmp.nombre}</h4>
+                    <p className="text-[10px] text-slate-500 font-bold mt-0.5">{selectedEmp.cargo}</p>
                   </div>
                 </div>
 
-                <div className="bg-violet-50/50 rounded-xl p-3 border border-violet-100 text-[11px] text-slate-700">
-                  <p className="font-bold flex items-center gap-1 text-violet-900">
+                <div className="bg-violet-50 rounded-xl p-3 border border-violet-200 text-[11px]">
+                  <p className="font-bold flex items-center gap-1 text-slate-100">
                     <CheckCircle className="w-3.5 h-3.5 text-violet-500" />
-                    Cálculo Automático de Días
+                    Cálculo automático de días
                   </p>
-                  <p className="mt-1 text-slate-600 leading-normal font-medium">
-                    El ERP calculará el número exacto de días naturales comprendidos en el rango de fechas registradas.
+                  <p className="mt-1 text-slate-300 leading-normal font-medium">
+                    El sistema calcula los días naturales comprendidos en el rango de fechas registrado.
                   </p>
                 </div>
 
-                <form onSubmit={handleAddVacacionSubmit} className="space-y-3 font-semibold text-xs">
-                  <h4 className="text-[10px] font-extrabold text-slate-450 uppercase tracking-wider">
-                    Registrar Período:
+                <form onSubmit={(e) => void handleAddVacacionSubmit(e)} className="space-y-3 font-semibold text-xs">
+                  <h4 className="text-[10px] font-extrabold text-slate-300 uppercase tracking-wider">
+                    Registrar período
                   </h4>
 
-                  <div className="space-y-1">
-                    <label className="block text-[10px] font-bold text-slate-500">Fecha de Inicio *</label>
+                  <div>
+                    <label className={fieldLabel}>Fecha de inicio *</label>
                     <input
                       type="date"
                       required
                       value={vacForm.fechaInicio}
                       onChange={(e) => setVacForm(prev => ({ ...prev, fechaInicio: e.target.value }))}
-                      className="w-full text-xs bg-slate-50 border border-slate-200 text-slate-855 rounded-lg p-2 outline-none focus:border-violet-500 font-bold"
+                      className={fieldInput}
                     />
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="block text-[10px] font-bold text-slate-500">Fecha Final *</label>
+                  <div>
+                    <label className={fieldLabel}>Fecha final *</label>
                     <input
                       type="date"
                       required
+                      min={vacForm.fechaInicio}
                       value={vacForm.fechaFin}
                       onChange={(e) => setVacForm(prev => ({ ...prev, fechaFin: e.target.value }))}
-                      className="w-full text-xs bg-slate-50 border border-slate-200 text-slate-855 rounded-lg p-2 outline-none focus:border-violet-500 font-bold"
+                      className={fieldInput}
                     />
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="block text-[10px] font-bold text-slate-500">Tipo de Licencia *</label>
+                  <div>
+                    <label className={fieldLabel}>Tipo de licencia *</label>
                     <select
                       value={vacForm.tipo}
                       onChange={(e) => setVacForm(prev => ({ ...prev, tipo: e.target.value }))}
-                      className="w-full text-xs bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2 outline-none focus:border-violet-500 font-bold"
+                      className={fieldInput}
                     >
                       <option value="Vacación Anual Regular">Vacación Anual Regular</option>
                       <option value="Permiso con Goce de Sueldo">Permiso con Goce de Sueldo</option>
@@ -1379,12 +1602,12 @@ export function Empleados({
                     </select>
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="block text-[10px] font-bold text-slate-500">Estado</label>
+                  <div>
+                    <label className={fieldLabel}>Estado</label>
                     <select
                       value={vacForm.estado}
-                      onChange={(e) => setVacForm(prev => ({ ...prev, estado: e.target.value as any }))}
-                      className="w-full text-xs bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2 outline-none focus:border-violet-500 font-bold"
+                      onChange={(e) => setVacForm(prev => ({ ...prev, estado: e.target.value as RegistroVacacion['estado'] }))}
+                      className={fieldInput}
                     >
                       <option value="Pendiente">Pendiente de Aprobación</option>
                       <option value="Aprobado">Aprobado / Programado</option>
@@ -1393,80 +1616,59 @@ export function Empleados({
                     </select>
                   </div>
 
-                  <div className="space-y-1">
-                    <label className="block text-[10px] font-bold text-slate-500">Comentarios u Observaciones</label>
+                  <div>
+                    <label className={fieldLabel}>Comentarios u observaciones</label>
                     <textarea
                       value={vacForm.comentarios}
                       onChange={(e) => setVacForm(prev => ({ ...prev, comentarios: e.target.value }))}
-                      placeholder="Ej. Correspondiente al período de vacaciones anual... "
+                      placeholder="Ej. Correspondiente al período de vacaciones anual..."
                       rows={2}
-                      className="w-full text-xs bg-slate-50 border border-slate-200 text-slate-800 rounded-lg p-2 outline-none focus:border-violet-500 font-medium"
+                      className={`${fieldInput} font-medium`}
                     ></textarea>
                   </div>
 
                   <button
                     type="submit"
-                    className="w-full mt-2 bg-slate-900 hover:bg-black text-white font-bold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 shadow-sm cursor-pointer transition-all"
+                    disabled={isSaving}
+                    className="w-full mt-2 bg-violet-600 hover:bg-violet-700 disabled:opacity-60 text-white font-bold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 shadow-sm cursor-pointer transition-all uppercase tracking-wider"
                   >
-                    <Plus className="w-3.5 h-3.5 text-violet-400" />
-                    Guardar Período de Vacación
+                    <Plus className="w-3.5 h-3.5" />
+                    Guardar período de vacación
                   </button>
-
                 </form>
               </div>
 
-              {/* Right Column: List of Registered Vacations of Selected Employee */}
+              {/* Bitácora de períodos del empleado */}
               <div className="md:col-span-7 p-6 space-y-4">
-                <h4 className="text-[10px] font-extrabold text-slate-450 uppercase tracking-wider flex items-center justify-between">
-                  <span>Bitácora de Días:</span>
-                  <span className="text-indigo-800 bg-indigo-50 border border-indigo-100 px-2 py-0.5 rounded font-mono font-black text-[10px]">
-                    Total: {vacaciones.filter(v => v.empleadoId === selectedEmp.id && v.estado !== 'Rechazado').reduce((acc, v) => acc + v.totalDias, 0)} días
+                <h4 className="text-[10px] font-extrabold text-slate-300 uppercase tracking-wider flex items-center justify-between">
+                  <span>Bitácora de días</span>
+                  <span className="text-violet-700 bg-violet-100 border border-violet-200 px-2 py-0.5 rounded font-mono font-black text-[10px]">
+                    Total: {employeeVacations.filter(v => v.estado !== 'Rechazado').reduce((acc, v) => acc + v.totalDias, 0)} días
                   </span>
                 </h4>
 
-                <div className="space-y-3 overflow-y-auto max-h-[48vh] pr-1.5 scrollbar-thin">
-                  {vacaciones.filter(v => v.empleadoId === selectedEmp.id).map(vac => (
-                    <div 
-                      key={vac.id} 
-                      className={`p-3.5 rounded-xl border flex flex-col justify-between text-xs transition-colors ${
-                        vac.estado === 'Aprobado' 
-                          ? 'bg-emerald-50/40 border-emerald-100 hover:bg-emerald-50/70' 
-                          : vac.estado === 'Gozado' 
-                          ? 'bg-violet-50/40 border-violet-100 hover:bg-violet-50/70'
-                          : vac.estado === 'Rechazado'
-                          ? 'bg-rose-50/40 border-rose-100 hover:bg-rose-50/70'
-                          : 'bg-amber-50/40 border-amber-100 hover:bg-amber-50/70'
-                      }`}
-                    >
+                <div className="space-y-3 overflow-y-auto max-h-[48vh] pr-1.5">
+                  {employeeVacations.map(vac => (
+                    <div key={vac.id} className={`p-3.5 rounded-xl border flex flex-col text-xs ${VACATION_STYLES[vac.estado].card}`}>
                       <div className="flex justify-between items-start gap-3">
                         <div className="space-y-1 flex-1 min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className={`inline-block text-[8px] font-extrabold uppercase tracking-widest px-2 py-0.5 rounded-full border ${
-                              vac.estado === 'Aprobado'
-                                ? 'bg-emerald-100 text-emerald-800 border-emerald-200'
-                                : vac.estado === 'Gozado'
-                                ? 'bg-violet-100 text-violet-800 border-violet-200'
-                                : vac.estado === 'Rechazado'
-                                ? 'bg-rose-100 text-rose-800 border-rose-200'
-                                : 'bg-amber-100 text-amber-800 border-amber-200'
-                            }`}>
+                            <span className={`inline-block text-[9px] font-extrabold uppercase tracking-widest px-2 py-0.5 rounded-full border ${VACATION_STYLES[vac.estado].badge}`}>
                               {vac.estado}
                             </span>
-                            <span className="font-mono text-[10px] bg-white border border-slate-200 px-1.5 py-0.2 rounded text-slate-800 font-bold">
-                              {vac.totalDias} {vac.totalDias === 1 ? 'Día' : 'Días'}
+                            <span className="font-mono text-[10px] bg-slate-900 border border-slate-800 px-1.5 rounded text-slate-100 font-bold">
+                              {vac.totalDias} {vac.totalDias === 1 ? 'día' : 'días'}
                             </span>
                           </div>
-                          
-                          <div className="font-bold text-slate-800 text-xs">
-                            {vac.tipo}
-                          </div>
-                          
+
+                          <div className="font-bold text-slate-100 text-xs">{vac.tipo}</div>
+
                           <div className="text-[10px] text-slate-500 font-bold font-mono py-0.5 flex items-center gap-1">
-                            <Clock className="w-3 h-3 text-slate-400" />
+                            <Clock className="w-3 h-3" />
                             <span>Del {vac.fechaInicio} al {vac.fechaFin}</span>
                           </div>
 
-                          <p className="text-[10px] text-slate-650 mt-1.5 bg-white/70 p-2 rounded border border-slate-100 italic leading-normal font-medium">
+                          <p className="text-[11px] text-slate-300 mt-1.5 bg-slate-900/80 p-2 rounded border border-slate-800 italic leading-normal font-medium">
                             &ldquo;{vac.comentarios}&rdquo;
                           </p>
                         </div>
@@ -1474,58 +1676,32 @@ export function Empleados({
                         <button
                           type="button"
                           onClick={() => handleDeleteVacacion(vac.id)}
-                          className="p-1 text-slate-400 hover:text-red-500 transition-colors cursor-pointer shrink-0"
+                          className="p-1 text-slate-500 hover:text-red-600 transition-colors cursor-pointer shrink-0"
                           title="Eliminar este registro"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>
                       </div>
 
-                      {/* Pill actions to switch status */}
-                      <div className="border-t border-dashed border-slate-150 pt-2 mt-2.5 flex flex-wrap justify-end gap-1 text-[8px] font-extrabold">
-                        {vac.estado !== 'Pendiente' && (
+                      {/* Cambio rápido de estado */}
+                      <div className="border-t border-dashed border-slate-800 pt-2 mt-2.5 flex flex-wrap justify-end gap-1.5 text-[10px] font-bold">
+                        {VACATION_ACTIONS.filter(action => action.estado !== vac.estado).map(action => (
                           <button
+                            key={action.estado}
                             type="button"
-                            onClick={() => handleUpdateVacacionEstado(vac.id, 'Pendiente')}
-                            className="px-2 py-0.5 rounded bg-slate-100 text-slate-600 hover:bg-amber-100 hover:text-amber-800 border border-slate-200 transition-colors cursor-pointer"
+                            onClick={() => handleUpdateVacacionEstado(vac.id, action.estado)}
+                            className={`px-2 py-0.5 rounded border transition-colors cursor-pointer ${action.className}`}
                           >
-                            Pendiente
+                            {action.label}
                           </button>
-                        )}
-                        {vac.estado !== 'Aprobado' && (
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateVacacionEstado(vac.id, 'Aprobado')}
-                            className="px-2 py-0.5 rounded bg-emerald-100 text-emerald-800 hover:bg-emerald-250 border border-emerald-200 transition-colors cursor-pointer"
-                          >
-                            Aprobar
-                          </button>
-                        )}
-                        {vac.estado !== 'Gozado' && (
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateVacacionEstado(vac.id, 'Gozado')}
-                            className="px-2 py-0.5 rounded bg-violet-100 text-violet-800 hover:bg-violet-200 border border-violet-200 transition-colors cursor-pointer"
-                          >
-                            Marcar Gozado
-                          </button>
-                        )}
-                        {vac.estado !== 'Rechazado' && (
-                          <button
-                            type="button"
-                            onClick={() => handleUpdateVacacionEstado(vac.id, 'Rechazado')}
-                            className="px-2 py-0.5 rounded bg-rose-100 text-rose-800 hover:bg-rose-220 border border-rose-200 transition-colors cursor-pointer"
-                          >
-                            Rechazar
-                          </button>
-                        )}
+                        ))}
                       </div>
                     </div>
                   ))}
 
-                  {vacaciones.filter(v => v.empleadoId === selectedEmp.id).length === 0 && (
-                    <div className="text-center py-12 bg-slate-50 rounded-2xl border border-dashed border-slate-200 text-slate-400 text-xs italic">
-                      No hay vacaciones o días registrados previamente para este empleado. En la columna izquierda puede programar unos.
+                  {employeeVacations.length === 0 && (
+                    <div className="text-center py-12 bg-slate-950 rounded-2xl border border-dashed border-slate-800 text-slate-500 text-xs italic">
+                      No hay vacaciones o permisos registrados para este empleado. Puede registrarlos en el formulario.
                     </div>
                   )}
                 </div>
@@ -1533,13 +1709,12 @@ export function Empleados({
 
             </div>
 
-            {/* Footer */}
-            <div className="p-4 bg-slate-50 border-t border-slate-200 text-right">
+            <div className="p-4 bg-slate-950 border-t border-slate-800 text-right">
               <button
                 onClick={() => setIsVacacionesOpen(false)}
-                className="bg-slate-900 hover:bg-black text-white rounded-xl text-xs font-bold px-5 py-2 cursor-pointer transition-colors"
+                className="bg-violet-600 hover:bg-violet-700 text-white rounded-xl text-xs font-bold px-5 py-2 cursor-pointer transition-colors"
               >
-                Cerrar Ventana
+                Cerrar ventana
               </button>
             </div>
 

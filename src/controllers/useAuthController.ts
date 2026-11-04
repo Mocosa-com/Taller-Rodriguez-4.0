@@ -1,11 +1,11 @@
-import { FormEvent, useEffect, useState } from 'react';
+import { FormEvent, useCallback, useEffect, useState } from 'react';
 import { Usuario } from '../types';
-import { api, clearApiToken } from '../api';
-import { INITIAL_EMPLEADOS } from '../mockData';
+import { api, setSessionExpiredHandler } from '../api';
 
 interface AuthControllerResult {
   isLogged: boolean;
   authReady: boolean;
+  isSubmitting: boolean;
   currentUser: Usuario;
   loginUserDui: string;
   loginPassword: string;
@@ -13,47 +13,52 @@ interface AuthControllerResult {
   setLoginUserDui: (value: string) => void;
   setLoginPassword: (value: string) => void;
   handleLogin: (event: FormEvent<HTMLFormElement>) => void;
-  handleQuickLogin: (user: Usuario) => void;
   handleLogout: () => void;
-  handleSwitchUserRole: (user: Usuario) => void;
   updateCurrentUser: (user: Usuario) => void;
 }
 
 const emptyUser: Usuario = { id: '', nombre: '', dui: '', telefono: '', correo: '', cargo: 'Recepcionista', sueldoBase: 0, porcentajeGanancia: 0, fechaContratacion: '', tieneLicencia: false };
 
 export function useAuthController(): AuthControllerResult {
-  const [isLogged, setIsLogged] = useState(true);
+  const [isLogged, setIsLogged] = useState(false);
   const [authReady, setAuthReady] = useState(false);
-  const [currentUser, setCurrentUser] = useState<Usuario>(INITIAL_EMPLEADOS[2] || emptyUser);
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [currentUser, setCurrentUser] = useState<Usuario>(emptyUser);
   const [loginUserDui, setLoginUserDui] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
   const [loginError, setLoginError] = useState('');
 
-  useEffect(() => {
-    if (localStorage.getItem('taller_access_token')) {
-      void api.me().then((user) => { setCurrentUser(user); setIsLogged(true); }).catch(clearApiToken).finally(() => setAuthReady(true));
-      return;
-    }
-    void api.login('00000000-0', 'TallerLocal2026!')
-      .then((user) => { setCurrentUser(user); setIsLogged(true); })
-      .catch(() => undefined)
-      .finally(() => setAuthReady(true));
+  const endSession = useCallback((message = '') => {
+    setIsLogged(false);
+    setCurrentUser(emptyUser);
+    setLoginError(message);
   }, []);
+
+  useEffect(() => {
+    setSessionExpiredHandler(() => endSession('Su sesión expiró. Inicie sesión nuevamente.'));
+    // Al recargar la página se intenta recuperar la sesión con la cookie segura del servidor.
+    void api.restoreSession()
+      .then((user) => { if (user) { setCurrentUser(user); setIsLogged(true); } })
+      .finally(() => setAuthReady(true));
+    return () => setSessionExpiredHandler(null);
+  }, [endSession]);
 
   const handleLogin = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    void api.login(loginUserDui, loginPassword).then((user) => { setCurrentUser(user); setIsLogged(true); setLoginError(''); setLoginPassword(''); }).catch((error: Error) => setLoginError(error.message));
+    if (isSubmitting) return;
+    setIsSubmitting(true);
+    void api.login(loginUserDui.trim(), loginPassword)
+      .then((user) => { setCurrentUser(user); setIsLogged(true); setLoginError(''); setLoginPassword(''); })
+      .catch((error: Error) => setLoginError(error.message))
+      .finally(() => setIsSubmitting(false));
   };
 
-  const handleQuickLogin = (_user?: Usuario) => setLoginError('El acceso rápido está deshabilitado. Use sus credenciales.');
-
-  const handleSwitchUserRole = (_user?: Usuario) => setLoginError('El cambio de usuario requiere iniciar sesión con sus propias credenciales.');
-
-  const updateCurrentUser = (user: Usuario) => setCurrentUser(user);
+  const handleLogout = () => { void api.logout().finally(() => endSession()); };
 
   return {
     isLogged,
     authReady,
+    isSubmitting,
     currentUser,
     loginUserDui,
     loginPassword,
@@ -61,9 +66,7 @@ export function useAuthController(): AuthControllerResult {
     setLoginUserDui,
     setLoginPassword,
     handleLogin,
-    handleQuickLogin,
-    handleLogout: () => { clearApiToken(); setIsLogged(false); setCurrentUser(emptyUser); },
-    handleSwitchUserRole,
-    updateCurrentUser,
+    handleLogout,
+    updateCurrentUser: setCurrentUser,
   };
 }

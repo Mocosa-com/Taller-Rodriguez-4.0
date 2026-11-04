@@ -1,3 +1,4 @@
+# Solo para desarrollo local. En el VPS use ../docker-compose.prod.yml
 services:
   postgres:
     image: postgres:16-alpine
@@ -8,7 +9,8 @@ services:
       POSTGRES_USER: taller
       POSTGRES_PASSWORD: taller_local
     ports:
-      - "5433:5432"
+      # Solo accesible desde este equipo (Docker ignora el firewall si se publica en 0.0.0.0).
+      - "127.0.0.1:5433:5432"
     volumes:
       - taller_postgres_data:/var/lib/postgresql/data
     healthcheck:

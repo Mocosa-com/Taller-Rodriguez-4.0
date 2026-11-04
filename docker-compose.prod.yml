@@ -1,0 +1,77 @@
+# Despliegue completo en el VPS:  docker compose -f docker-compose.prod.yml --env-file .env.production up -d --build
+name: taller-rodriguez
+
+x-logging: &logging
+  # Rotación de logs: evita que los registros llenen el disco con el tiempo.
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-taller}
+      POSTGRES_USER: ${POSTGRES_USER:-taller}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD en .env.production}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    # Sin "ports": PostgreSQL no queda expuesto a Internet, solo a la red interna.
+    networks: [backend]
+    logging: *logging
+
+  api:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      NODE_ENV: production
+      PORT: "3001"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-taller}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-taller}?schema=public&connection_limit=10
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Defina JWT_ACCESS_SECRET en .env.production}
+      JWT_ACCESS_TTL: ${JWT_ACCESS_TTL:-15m}
+      REFRESH_TOKEN_TTL_DAYS: ${REFRESH_TOKEN_TTL_DAYS:-7}
+      CORS_ORIGIN: ${PUBLIC_URL:?Defina PUBLIC_URL en .env.production}
+      COOKIE_SECURE: ${COOKIE_SECURE:-true}
+      TRUST_PROXY: "1"
+      IVA_RATE: ${IVA_RATE:-0.13}
+      APP_TIMEZONE: ${APP_TIMEZONE:-America/El_Salvador}
+      SWAGGER_ENABLED: "false"
+    networks: [backend]
+    logging: *logging
+
+  web:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:?Defina SITE_ADDRESS en .env.production}
+      ACME_EMAIL: ${ACME_EMAIL:-admin@example.com}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    networks: [backend]
+    logging: *logging
+
+networks:
+  backend: {}
+
+volumes:
+  postgres_data:
+  caddy_data:
+  caddy_config:

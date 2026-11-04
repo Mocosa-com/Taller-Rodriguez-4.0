@@ -1,34 +1,44 @@
+export type Cargo = 'Administrador' | 'Recepcionista' | 'Mecánico' | 'Súper Usuario';
+
 export interface Usuario {
   id: string;
   nombre: string;
   dui: string;
   telefono: string;
   correo?: string;
-  cargo: 'Administrador' | 'Recepcionista' | 'Mecánico' | 'Súper Usuario';
+  cargo: Cargo;
   sueldoBase: number;
   porcentajeGanancia?: number; // e.g. 55 for 55%
   fechaContratacion: string;
   tieneLicencia: boolean;
   avatarUrl?: string;
-  password?: string;
+}
+
+export interface TrabajoRealizado {
+  id: string;
+  descripcion: string;
 }
 
 export interface Vehiculo {
   id: string;
+  /** Vacío = placa en trámite. */
   placa: string;
   marca: string;
   modelo: string;
   año: number;
   estado: 'En revisión' | 'En espera' | 'Entregado';
   fechaIngreso: string;
+  /** Fecha estimada de salida (YYYY-MM-DD). */
   fechaSalida?: string;
+  /** Fecha real de entrega, cuando ya se entregó. */
+  fechaEntrega?: string;
   diagnostico: string;
   clienteId: string;
   empleadoId?: string; // Mechanic assigned
   fotoUrl?: string;
   tarjetaUrlFront?: string;
   tarjetaUrlBack?: string;
-  trabajosRealizados: string[];
+  trabajosRealizados: TrabajoRealizado[];
 }
 
 export interface Cliente {
@@ -52,7 +62,9 @@ export interface Producto {
   stock: number;
   compra: number;
   venta: number;
+  /** Nombre del proveedor (solo lectura). */
   proveedor: string;
+  proveedorId: string;
   clasificacion: string;
   stockMinimo: number;
   stockMaximo: number;
@@ -95,13 +107,30 @@ export interface Factura {
   clienteNombre: string;
   vehiculoId?: string;
   vehiculoPlaca?: string;
+  turnoId: string;
   tipo: 'Consumidor Final' | 'Crédito Fiscal';
+  subtotal: number;
+  baseGravable: number;
+  impuesto: number;
   total: number;
   fecha: string;
+  emitidaPor: string;
   items: FacturaItem[];
   ofertaId?: string;
-  descuento?: number;
+  descuento: number;
   estado: 'Activa' | 'Anulada';
+}
+
+/** Datos que el POS envía; precios y totales los calcula el servidor. */
+export interface NuevaFactura {
+  /** Cliente registrado; si se omite se usa clienteNombre (solo Consumidor Final, sin vehículo). */
+  clienteId?: string;
+  clienteNombre?: string;
+  vehiculoId?: string;
+  tipo: Factura['tipo'];
+  ofertaId?: string;
+  descuentoManual?: number;
+  items: { productoId: string; cantidad: number }[];
 }
 
 export interface TurnoCaja {
@@ -111,8 +140,8 @@ export interface TurnoCaja {
   responsableId: string;
   responsableNombre: string;
   base: number;
-  efectivo: number; // calculated current cash
-  cierre?: number; // closed cash value
+  efectivo: number; // efectivo esperado según el sistema
+  cierre?: number; // efectivo contado al cerrar
   horaInicio: string;
   horaCierre?: string;
   estado: 'Abierta' | 'Cerrada';
@@ -128,15 +157,33 @@ export interface RegistroSueldo {
   porcentaje: number;
   fechaPago: string;
   detalle: string;
+  registradoPor: string;
+  /** Un pago erróneo se anula (no se borra): queda en el historial pero no suma. */
+  anulado: boolean;
+  motivoAnulacion?: string;
+  anuladoPor?: string;
+  fechaAnulacion?: string;
 }
 
 export interface ReporteTrabajador {
   id: string;
   empleadoId: string;
+  /** Nombre del empleado o del cliente reportado. */
   empleadoNombre: string;
+  clienteId?: string;
   tipo: string;
   resumen: string;
   fecha: string;
+  notas: string;
+  /** Usuario que registró el reporte. */
+  registradoPor: string;
+}
+
+export interface NuevoReporte {
+  empleadoId?: string;
+  clienteId?: string;
+  tipo: string;
+  resumen?: string;
   notas: string;
 }
 

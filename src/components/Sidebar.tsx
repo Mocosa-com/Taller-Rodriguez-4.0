@@ -32,10 +32,9 @@ export type ActiveView =
 interface SidebarProps {
   currentView: ActiveView;
   onSetView: (view: ActiveView) => void;
+  canView: (view: ActiveView) => boolean;
   currentUser: Usuario;
-  employees: Usuario[];
   activeTurno: TurnoCaja | null;
-  onChangeUser: (user: Usuario) => void;
   onLogout: () => void;
   isMobileOpen?: boolean;
   onCloseMobile?: () => void;
@@ -44,10 +43,9 @@ interface SidebarProps {
 export function Sidebar({ 
   currentView, 
   onSetView, 
+  canView,
   currentUser, 
-  employees, 
   activeTurno, 
-  onChangeUser, 
   onLogout,
   isMobileOpen = false,
   onCloseMobile
@@ -132,7 +130,7 @@ export function Sidebar({
 
       {/* 2. Menu Items Navigation (Layout compact for perfect side space fit) */}
       <nav className="flex-1 overflow-y-auto px-2.5 py-4 space-y-4 scrollbar-thin scrollbar-thumb-slate-800 scrollbar-track-transparent">
-        {sections.map((section) => (
+        {sections.map((section) => ({ ...section, items: section.items.filter((item) => canView(item.id)) })).filter((section) => section.items.length > 0).map((section) => (
           <div key={section.title} className="space-y-1">
             <h3 className="px-3 text-[10px] font-bold text-slate-500 uppercase tracking-widest select-none">
               {section.title}

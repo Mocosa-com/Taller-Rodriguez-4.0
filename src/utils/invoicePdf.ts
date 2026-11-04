@@ -1,7 +1,7 @@
 import type { jsPDF as JsPDF } from 'jspdf';
 import type { Factura } from '../types';
 
-type InvoicePdfData = Pick<Factura, 'codigo' | 'clienteNombre' | 'vehiculoPlaca' | 'tipo' | 'total' | 'items' | 'fecha'>;
+type InvoicePdfData = Pick<Factura, 'codigo' | 'clienteNombre' | 'vehiculoPlaca' | 'tipo' | 'subtotal' | 'descuento' | 'baseGravable' | 'impuesto' | 'total' | 'items' | 'fecha' | 'estado'>;
 
 const formatMoney = (value: number) => `$${value.toFixed(2)}`;
 
@@ -125,7 +125,7 @@ export async function createInvoicePdf(invoice: InvoicePdfData, cashierName = 'C
     y += rowHeight;
   }
 
-  if (y + 105 > pageHeight - margin) {
+  if (y + 170 > pageHeight - margin) {
     doc.addPage();
     y = drawHeader(false);
   }
@@ -135,13 +135,19 @@ export async function createInvoicePdf(invoice: InvoicePdfData, cashierName = 'C
   doc.line(margin, y, right, y);
   y += 21;
 
-  const subtotal = invoice.total / 1.13;
+  // Importes calculados por el servidor; el PDF no recalcula impuestos.
   doc.setTextColor(71, 66, 104);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(10);
-  doc.text(`SUBTOTAL: ${formatMoney(subtotal)}`, right, y, { align: 'right' });
+  if (invoice.descuento > 0) {
+    doc.text(`SUMA: ${formatMoney(invoice.subtotal)}`, right, y, { align: 'right' });
+    y += 18;
+    doc.text(`DESCUENTO: -${formatMoney(invoice.descuento)}`, right, y, { align: 'right' });
+    y += 18;
+  }
+  doc.text(`SUBTOTAL GRAVADO: ${formatMoney(invoice.baseGravable)}`, right, y, { align: 'right' });
   y += 18;
-  doc.text(`IVA (13%): ${formatMoney(invoice.total - subtotal)}`, right, y, { align: 'right' });
+  doc.text(`IVA (13%): ${formatMoney(invoice.impuesto)}`, right, y, { align: 'right' });
   y += 24;
 
   doc.setDrawColor(215, 221, 232);
@@ -151,6 +157,11 @@ export async function createInvoicePdf(invoice: InvoicePdfData, cashierName = 'C
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(14);
   doc.text(`TOTAL A PAGAR: ${formatMoney(invoice.total)}`, right, y, { align: 'right' });
+  if (invoice.estado === 'Anulada') {
+    y += 22;
+    doc.setTextColor(220, 38, 38);
+    doc.text('*** FACTURA ANULADA ***', right, y, { align: 'right' });
+  }
 
   y += 42;
   doc.setTextColor(71, 66, 104);

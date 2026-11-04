@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { Usuario } from '../types';
+import { PHONE_HINT, PHONE_PATTERN, formatPhone } from '../utils/formatters';
 import { 
   User, 
   Phone, 
@@ -18,30 +19,57 @@ import {
 
 interface PerfilEditarProps {
   currentUser: Usuario;
-  onUpdateCurrentUser: (user: Usuario) => void;
+  onUpdateProfile: (data: { nombre: string; telefono: string; correo?: string; avatarUrl?: string }) => Promise<boolean>;
+  onChangePassword: (actual: string, nueva: string) => Promise<boolean>;
   onLogout: () => void;
 }
 
-export function PerfilEditar({ currentUser, onUpdateCurrentUser, onLogout }: PerfilEditarProps) {
+const PASSWORD_RULE = /^(?=.*[A-Za-z])(?=.*\d).{8,128}$/;
+
+export function PerfilEditar({ currentUser, onUpdateProfile, onChangePassword, onLogout }: PerfilEditarProps) {
   const [isEditing, setIsEditing] = useState(false);
+  const [isSaving, setIsSaving] = useState(false);
   const [nombre, setNombre] = useState(currentUser.nombre);
-  const [telefono, setTelefono] = useState(currentUser.telefono);
+  const [telefono, setTelefono] = useState(formatPhone(currentUser.telefono));
   const [correo, setCorreo] = useState(currentUser.correo || '');
-  const [password, setPassword] = useState(currentUser.password || '123');
+  // La contraseña nunca se carga del servidor: solo se escribe para cambiarla.
+  const [currentPassword, setCurrentPassword] = useState('');
+  const [password, setPassword] = useState('');
   const [avatarUrl, setAvatarUrl] = useState(currentUser.avatarUrl || '');
   const [showPassword, setShowPassword] = useState(false);
   const [showSuccess, setShowSuccess] = useState(false);
 
-  const handleSave = (e: React.FormEvent) => {
+  const resetForm = () => {
+    setNombre(currentUser.nombre);
+    setTelefono(formatPhone(currentUser.telefono));
+    setCorreo(currentUser.correo || '');
+    setCurrentPassword('');
+    setPassword('');
+    setAvatarUrl(currentUser.avatarUrl || '');
+  };
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    onUpdateCurrentUser({
-      ...currentUser,
-      nombre,
-      telefono,
-      correo: correo || undefined,
-      password,
-      avatarUrl
-    });
+    if (isSaving) return;
+    if (telefono && !PHONE_PATTERN.test(telefono)) {
+      alert(PHONE_HINT);
+      return;
+    }
+    if (password && !PASSWORD_RULE.test(password)) {
+      alert('La nueva contraseña debe tener entre 8 y 128 caracteres e incluir letras y números.');
+      return;
+    }
+    if (password && !currentPassword) {
+      alert('Ingrese su contraseña actual para poder cambiarla.');
+      return;
+    }
+    setIsSaving(true);
+    const profileOk = await onUpdateProfile({ nombre: nombre.trim(), telefono: telefono.trim(), correo: correo.trim(), avatarUrl });
+    const passwordOk = profileOk && password ? await onChangePassword(currentPassword, password) : profileOk;
+    setIsSaving(false);
+    if (!passwordOk) return;
+    setCurrentPassword('');
+    setPassword('');
     setIsEditing(false);
     setShowSuccess(true);
     setTimeout(() => setShowSuccess(false), 3000);
@@ -157,7 +185,7 @@ export function PerfilEditar({ currentUser, onUpdateCurrentUser, onLogout }: Per
           </div>
         ) : (
           /* Editable mode form */
-          <form onSubmit={handleSave} className="space-y-4 text-xs font-semibold text-slate-300">
+          <form onSubmit={(e) => void handleSave(e)} className="space-y-4 text-xs font-semibold text-slate-300">
             
             <div>
               <label className="block mb-1.5 text-slate-400">Nombre Completo</label>
@@ -177,10 +205,12 @@ export function PerfilEditar({ currentUser, onUpdateCurrentUser, onLogout }: Per
               <label className="block mb-1.5 text-slate-400">Teléfono móvil</label>
               <div className="relative">
                 <input
-                  type="text"
-                  required
+                  type="tel"
+                  inputMode="numeric"
+                  maxLength={9}
+                  placeholder="7000-0000"
                   value={telefono}
-                  onChange={(e) => setTelefono(e.target.value)}
+                  onChange={(e) => setTelefono(formatPhone(e.target.value))}
                   className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 pl-9 outline-none focus:border-violet-500 transition-colors font-mono"
                 />
                 <Phone className="absolute left-3 top-3 w-4 h-4 text-slate-500" />
@@ -202,14 +232,28 @@ export function PerfilEditar({ currentUser, onUpdateCurrentUser, onLogout }: Per
             </div>
 
             <div>
-              <label className="block mb-1.5 text-slate-400">Contraseña de acceso *</label>
+              <label className="block mb-1.5 text-slate-400">Contraseña actual (solo si la va a cambiar)</label>
+              <div className="relative">
+                <input
+                  type="password"
+                  autoComplete="current-password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 pl-9 outline-none focus:border-violet-500 transition-colors font-mono font-bold"
+                />
+                <Lock className="absolute left-3 top-3 w-4 h-4 text-slate-500" />
+              </div>
+            </div>
+
+            <div>
+              <label className="block mb-1.5 text-slate-400">Nueva contraseña (dejar vacío para no cambiarla)</label>
               <div className="relative">
                 <input
                   type={showPassword ? 'text' : 'password'}
-                  required
+                  autoComplete="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
-                  placeholder="Introduzca nueva contraseña"
+                  placeholder="Mínimo 8 caracteres con letras y números"
                   className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 pl-9 pr-10 outline-none focus:border-violet-500 transition-colors font-mono font-bold"
                 />
                 <KeyRound className="absolute left-3 top-3 w-4 h-4 text-slate-500" />
@@ -221,18 +265,14 @@ export function PerfilEditar({ currentUser, onUpdateCurrentUser, onLogout }: Per
                   {showPassword ? <Unlock className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
                 </button>
               </div>
-              <p className="text-[10px] text-slate-500 mt-1">Con esta clave podrá entrar al taller en la pantalla de inicio.</p>
+              <p className="text-[10px] text-slate-500 mt-1">Al cambiarla se cerrarán sus sesiones abiertas en otros equipos.</p>
             </div>
 
             <div className="flex gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => {
-                  setNombre(currentUser.nombre);
-                  setTelefono(currentUser.telefono);
-                  setCorreo(currentUser.correo || '');
-                  setPassword(currentUser.password || '123');
-                  setAvatarUrl(currentUser.avatarUrl || '');
+                  resetForm();
                   setIsEditing(false);
                 }}
                 className="flex-1 py-3 text-center text-slate-300 bg-slate-850 hover:bg-slate-800 border border-slate-800 font-semibold rounded-xl"
@@ -241,7 +281,8 @@ export function PerfilEditar({ currentUser, onUpdateCurrentUser, onLogout }: Per
               </button>
               <button
                 type="submit"
-                className="flex-1 py-3 text-center text-white font-black bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-105 rounded-xl shadow-lg shadow-emerald-500/10 uppercase tracking-wider"
+                disabled={isSaving}
+                className="flex-1 py-3 disabled:opacity-60 text-center text-white font-black bg-gradient-to-r from-emerald-600 to-teal-600 hover:brightness-105 rounded-xl shadow-lg shadow-emerald-500/10 uppercase tracking-wider"
               >
                 Guardar Cambios
               </button>

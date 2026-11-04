@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Producto, Vehiculo, Factura, TurnoCaja, ReporteTrabajador, Cliente } from '../types';
+import { Producto, Vehiculo, Factura, TurnoCaja, ReporteTrabajador, Cliente, Usuario } from '../types';
+import { ReportesPersonal } from './ReportesPersonal';
 import { 
   DollarSign, 
   Package, 
@@ -9,17 +10,12 @@ import {
   AlertTriangle, 
   RotateCw, 
   PieChart as PieIcon, 
-  BarChart3, 
-  UserX, 
+  BarChart3,
   Calendar,
-  Layers,
   ChevronRight,
-  FileText,
-  Clock,
-  Trash2,
-  Lock,
-  Users
+  FileText
 } from 'lucide-react';
+import { lastMonths, todayLocal } from '../utils/dates';
 
 interface DashboardProps {
   productos: Producto[];
@@ -27,102 +23,118 @@ interface DashboardProps {
   facturas: Factura[];
   activeTurno: TurnoCaja | null;
   reportes: ReporteTrabajador[];
+  empleados: Usuario[];
   clientes: Cliente[];
+  canManageReports: boolean;
   onSetView: (view: any) => void;
-  onDeleteReporte: (id: string) => void;
+  onDeleteReporte: (id: string) => Promise<boolean>;
 }
 
-export function Dashboard({ 
-  productos, 
-  vehiculos, 
-  facturas, 
-  activeTurno, 
-  reportes, 
+export function Dashboard({
+  productos,
+  vehiculos,
+  facturas,
+  activeTurno,
+  reportes,
+  empleados,
   clientes,
+  canManageReports,
   onSetView,
-  onDeleteReporte 
+  onDeleteReporte
 }: DashboardProps) {
-  
-  // Months of the year filter (Cambio 1: que se vean los distintos meses del año)
-  const meses = [
-    'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio', 
-    'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
-  ];
-  
-  // Default to June (since current time is June 2026)
-  const [selectedMonth, setSelectedMonth] = useState<string>('Junio');
-  const [isRefreshing, setIsRefreshing] = useState(false);
 
-  // Trigger brief refresh spinner effect
+  // Últimos 12 meses reales (el mes actual primero).
+  const meses = lastMonths(12);
+  const [selectedMonth, setSelectedMonth] = useState<string>(meses[0].key);
+  const selectedMonthLabel = meses.find(m => m.key === selectedMonth)?.label ?? '';
+  const [isRefreshing, setIsRefreshing] = useState(false);
+  const [section, setSection] = useState<'estadisticas' | 'reportes'>('estadisticas');
+
   const handleRefresh = () => {
     setIsRefreshing(true);
     setTimeout(() => setIsRefreshing(false), 600);
   };
 
-  // 1. Calculate stats based on current database state
+  const activeInvoices = facturas.filter(f => f.estado === 'Activa');
+
+  // 1. Indicadores calculados con los datos reales
   const totalStockItems = productos.reduce((acc, p) => p.tipo === 'Producto' ? acc + p.stock : acc, 0);
   const lowStockItems = productos.filter(p => p.tipo === 'Producto' && p.stock <= p.stockMinimo);
-  
   const activeVehiculos = vehiculos.filter(v => v.estado !== 'Entregado').length;
-  
-  // Today's total sales
-  const todayStr = '2026-06-03'; // screenshot date reference is June 3rd, 2026
-  const todayInvoices = facturas.filter(f => f.fecha === todayStr && f.estado === 'Activa');
+
+  const todayStr = todayLocal();
+  const todayInvoices = activeInvoices.filter(f => f.fecha === todayStr);
   const salesToday = todayInvoices.reduce((acc, f) => acc + f.total, 0);
 
-  // Shift cash (active turno base + active receipts)
-  const currentCash = activeTurno ? activeTurno.efectivo : 123.00;
+  const currentCash = activeTurno ? activeTurno.efectivo : 0;
 
-  // Monthly sales distribution factors for simulation
-  const getSimulatedSalesMultiplier = (month: string) => {
-    switch (month) {
-      case 'Enero': return 0.6;
-      case 'Febrero': return 0.7;
-      case 'Marzo': return 0.85;
-      case 'Abril': return 0.95;
-      case 'Mayo': return 1.1;
-      case 'Junio': return 1.0; // Current Month
-      case 'Julio': return 1.15;
-      case 'Agosto': return 0.9;
-      default: return 0.8;
-    }
+  // Proporción del descuento de cada factura aplicada a sus líneas, para repartir ventas netas por tipo.
+  const netLines = (f: Factura) => {
+    const gross = f.items.reduce((acc, it) => acc + it.precioUnitario * it.cantidad, 0);
+    const factor = gross > 0 ? f.total / gross : 0;
+    return f.items.map(it => ({ ...it, neto: it.precioUnitario * it.cantidad * factor }));
   };
 
-  const mult = getSimulatedSalesMultiplier(selectedMonth);
+  // Ventas semanales del mes seleccionado (semana 1 = días 1-7, ... semana 5 = días 29-31).
+  const monthInvoices = activeInvoices.filter(f => f.fecha.startsWith(selectedMonth));
+  const datasetWeekly = [1, 2, 3, 4, 5].map(week => {
+    const lines = monthInvoices
+      .filter(f => Math.min(5, Math.ceil(Number(f.fecha.slice(8, 10)) / 7)) === week)
+      .flatMap(netLines);
+    return {
+      name: `Sem ${week}`,
+      productos: Math.round(lines.filter(it => it.tipo === 'Producto').reduce((acc, it) => acc + it.neto, 0)),
+      servicios: Math.round(lines.filter(it => it.tipo === 'Servicio').reduce((acc, it) => acc + it.neto, 0)),
+    };
+  });
+  const maxWeekly = Math.max(1, ...datasetWeekly.flatMap(w => [w.productos, w.servicios]));
 
-  // Simulate weekly sales
-  const datasetWeekly = [
-    { name: 'Sem 1', productos: Math.round(1487 * mult), servicios: Math.round(380 * mult) },
-    { name: 'Sem 2', productos: Math.round(1115 * mult), servicios: Math.round(290 * mult) },
-    { name: 'Sem 3', productos: Math.round(743 * mult), servicios: Math.round(180 * mult) },
-    { name: 'Sem 4', productos: Math.round(371 * mult), servicios: Math.round(85 * mult) },
-  ];
-
-  // Doughnut metrics - Products vs Services
-  const totalProductsSold = facturas
-    .filter(f => f.estado === 'Activa')
-    .flatMap(f => f.items)
-    .filter(it => it.tipo === 'Producto')
-    .reduce((acc, it) => acc + (it.precioUnitario * it.cantidad), 0);
-
-  const totalServicesSold = facturas
-    .filter(f => f.estado === 'Activa')
-    .flatMap(f => f.items)
-    .filter(it => it.tipo === 'Servicio')
-    .reduce((acc, it) => acc + (it.precioUnitario * it.cantidad), 0);
-
+  // Distribución productos vs servicios en el mes seleccionado.
+  const monthLines = monthInvoices.flatMap(netLines);
+  const totalProductsSold = monthLines.filter(it => it.tipo === 'Producto').reduce((acc, it) => acc + it.neto, 0);
+  const totalServicesSold = monthLines.filter(it => it.tipo === 'Servicio').reduce((acc, it) => acc + it.neto, 0);
   const totalRevenue = totalProductsSold + totalServicesSold;
-  const prodPct = totalRevenue > 0 ? Math.round((totalProductsSold / totalRevenue) * 100) : 92;
-  const servPct = totalRevenue > 0 ? (100 - prodPct) : 8;
+  const prodPct = totalRevenue > 0 ? Math.round((totalProductsSold / totalRevenue) * 100) : 0;
+  const servPct = totalRevenue > 0 ? 100 - prodPct : 0;
 
-  // Best selling products list from product database
-  const sortedBestSellers = [...productos]
-    .filter(p => p.tipo === 'Producto')
-    .sort((a, b) => (a.stockMinimo - a.stock)) // simulate highly active
-    .slice(0, 5);
+  // Más vendidos del mes seleccionado (unidades reales facturadas).
+  const unitsByProduct = new Map<string, number>();
+  monthInvoices.flatMap(f => f.items).filter(it => it.tipo === 'Producto').forEach(it => unitsByProduct.set(it.productoId, (unitsByProduct.get(it.productoId) ?? 0) + it.cantidad));
+  const sortedBestSellers = [...unitsByProduct.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5)
+    .map(([id, unidades]) => {
+      const prod = productos.find(p => p.id === id);
+      const item = monthInvoices.flatMap(f => f.items).find(it => it.productoId === id);
+      return { id, nombre: prod?.nombre ?? item?.nombre ?? 'Producto', sku: prod?.sku ?? '', unidades };
+    });
+
   return (
     <div className="space-y-6 relative z-10">
-      
+
+      {/* Gerencia alterna entre estadísticas del negocio y el apartado de reportes por persona */}
+      {canManageReports && (
+        <div className="flex bg-slate-900/40 backdrop-blur-md border border-slate-800 rounded-2xl p-1 w-full sm:w-fit" role="tablist">
+          {([['estadisticas', 'Estadísticas', BarChart3], ['reportes', 'Reportes de personal y clientes', FileText]] as const).map(([id, label, Icon]) => (
+            <button
+              key={id}
+              type="button"
+              role="tab"
+              aria-selected={section === id}
+              onClick={() => setSection(id)}
+              className={`flex-1 sm:flex-none flex items-center justify-center gap-2 px-4 py-2 rounded-xl text-xs font-bold transition-colors cursor-pointer ${section === id ? 'bg-violet-600 text-white shadow-sm' : 'text-slate-400 hover:text-slate-100'}`}
+            >
+              <Icon className="w-4 h-4" />
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {canManageReports && section === 'reportes' ? (
+        <ReportesPersonal reportes={reportes} empleados={empleados} onDeleteReporte={onDeleteReporte} />
+      ) : (<>
+
       {/* Upper Month Selector and Controls (Cambio 1: que se vean los distintos meses) */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 bg-slate-900/40 backdrop-blur-md p-4 rounded-3xl border border-slate-800">
         <div>
@@ -144,7 +156,7 @@ export function Dashboard({
               className="text-sm font-semibold bg-slate-950 text-slate-200 border border-slate-800 hover:border-violet-500/50 rounded-xl py-2 pl-3 pr-8 focus:ring-2 focus:ring-violet-500/25 outline-none cursor-pointer appearance-none"
             >
               {meses.map(m => (
-                <option key={m} value={m} className="bg-slate-950">{m} 2026</option>
+                <option key={m.key} value={m.key} className="bg-slate-950">{m.label}</option>
               ))}
             </select>
             <div className="absolute top-1/2 right-3 -translate-y-1/2 pointer-events-none text-violet-400 text-[10px]">
@@ -224,7 +236,7 @@ export function Dashboard({
         {/* Card 3: Saldo en Caja */}
         <div 
           onClick={() => onSetView('caja')}
-          className="bg-slate-900/40 backdrop-blur-md p-5 rounded-3xl border border-slate-800 hover:border-emerald-555/50 transition-all cursor-pointer relative overflow-hidden group"
+          className="bg-slate-900/40 backdrop-blur-md p-5 rounded-3xl border border-slate-800 hover:border-emerald-500/50 transition-all cursor-pointer relative overflow-hidden group"
         >
           <div className="absolute right-0 bottom-0 translate-x-3 translate-y-3 opacity-[0.02] text-emerald-405 group-hover:scale-110 group-hover:opacity-10 transition-all duration-300">
             <DollarSign className="w-32 h-32" />
@@ -243,7 +255,7 @@ export function Dashboard({
               ${currentCash.toFixed(2)}
             </p>
             <p className="text-xs text-emerald-400 font-medium mt-1">
-              Turno actual en curso
+              {activeTurno ? `Turno #${activeTurno.turnoNumero} en curso` : 'Caja cerrada'}
             </p>
           </div>
         </div>
@@ -285,10 +297,10 @@ export function Dashboard({
           <div className="flex items-center justify-between mb-6">
             <div>
               <h3 className="font-display font-semibold text-white text-sm">
-                Ventas – {selectedMonth} 2026
+                Ventas – {selectedMonthLabel}
               </h3>
               <p className="text-xs text-slate-400 mt-0.5">
-                Volumen estimado de operaciones semanales en repuestos y servicios.
+                Ventas netas facturadas por semana en repuestos y servicios.
               </p>
             </div>
             
@@ -307,9 +319,8 @@ export function Dashboard({
           {/* Simple Vector-based Bar Chart with neat hover behaviors & vibrant colors */}
           <div className="h-64 flex items-end justify-between px-3 gap-4 font-mono select-none">
             {datasetWeekly.map((week, idx) => {
-              const maxVal = 2000;
-              const prodHeight = `${(week.productos / maxVal) * 100}%`;
-              const servHeight = `${(week.servicios / maxVal) * 105}%`;
+              const prodHeight = `${(week.productos / maxWeekly) * 100}%`;
+              const servHeight = `${(week.servicios / maxWeekly) * 100}%`;
 
               return (
                 <div key={week.name} className="flex-1 flex flex-col items-center h-full justify-end group">
@@ -352,7 +363,7 @@ export function Dashboard({
               Más vendidos
             </h3>
             <p className="text-xs text-slate-400 mt-0.5">
-              Productos con mayor rotación en almacén.
+              Unidades facturadas en {selectedMonthLabel}.
             </p>
           </div>
 
@@ -372,11 +383,14 @@ export function Dashboard({
                 </div>
                 <div className="text-right">
                   <span className="text-xs px-2.5 py-1 rounded-full font-bold bg-slate-950/60 text-slate-300 border border-slate-850">
-                    {15 - index} uds.
+                    {prod.unidades} uds.
                   </span>
                 </div>
               </div>
             ))}
+            {sortedBestSellers.length === 0 && (
+              <p className="text-center py-6 text-slate-500 text-xs">Sin ventas de productos en este mes.</p>
+            )}
           </div>
 
           <div className="pt-3 border-t border-slate-800 mt-4 text-center">
@@ -512,68 +526,7 @@ export function Dashboard({
 
       </div>
 
-      {/* Page 3: Saved behavior notes list "Reportes guardados" */}
-      <div className="bg-slate-900/40 backdrop-blur-md p-6 rounded-3xl border border-slate-800">
-        <div className="flex items-center justify-between mb-4">
-          <div>
-            <h3 className="font-display font-semibold text-white text-sm flex items-center gap-2">
-              <UserX className="w-4 h-4 text-violet-400" />
-              Reportes guardados de clientes
-            </h3>
-            <p className="text-xs text-slate-400 mt-0.5">
-              Notas e incidencias de clientes relevantes generadas por el sistema técnico de atención.
-            </p>
-          </div>
-          <span className="text-[11px] font-bold text-violet-400 bg-violet-500/10 px-2.5 py-1 rounded-full border border-violet-500/20">
-            {reportes.length} Registrados
-          </span>
-        </div>
-
-        <div className="space-y-3">
-          {reportes.map((rep) => (
-            <div 
-              key={rep.id} 
-              className="flex items-start justify-between p-4 rounded-xl bg-slate-950/40 border border-slate-850 hover:bg-slate-950/80 transition-colors gap-4"
-              id={`report-item-${rep.id}`}
-            >
-              <div className="flex items-start gap-3">
-                <div className="p-2.5 bg-violet-500/15 text-violet-400 rounded-xl mt-0.5">
-                  <Users className="w-4 h-4" />
-                </div>
-                <div>
-                  <div className="flex items-center gap-2 flex-wrap">
-                    <span className="text-xs font-bold text-slate-100">{rep.empleadoNombre}</span>
-                    <span className="text-[10px] bg-slate-800 text-slate-300 px-1.5 py-0.5 rounded font-bold font-mono">
-                      {rep.tipo}
-                    </span>
-                  </div>
-                  <p className="text-xs text-slate-300 mt-1 italic">
-                    "{rep.notas || rep.resumen}"
-                  </p>
-                  <p className="text-[10px] text-slate-450 mt-1.5 flex items-center gap-1 font-mono">
-                    <Calendar className="w-3 h-3" />
-                    <span>Registrado el: {rep.fecha}</span>
-                  </p>
-                </div>
-              </div>
-
-              <button
-                onClick={() => onDeleteReporte(rep.id)}
-                className="p-1.5 bg-slate-950 hover:bg-rose-500/10 text-slate-400 hover:text-rose-455 border border-slate-800 hover:border-rose-500/30 rounded-lg transition-colors cursor-pointer"
-                title="Archivar nota"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-            </div>
-          ))}
-
-          {reportes.length === 0 && (
-            <div className="text-center py-8 text-xs text-slate-450 border border-dashed border-slate-800 rounded-xl">
-              No hay reportes de clientes registrados.
-            </div>
-          )}
-        </div>
-      </div>
+      </>)}
 
     </div>
   );

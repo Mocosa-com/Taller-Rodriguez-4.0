@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
-import { Cliente, Vehiculo, ReporteTrabajador, Usuario } from '../types';
+import { Cliente, Vehiculo, NuevoReporte, Usuario } from '../types';
+import { VehiculosClienteModal, vehiculosActivos } from './VehiculosClienteModal';
+import { isFrontDesk, isManagement } from '../utils/permissions';
+import { DUI_PATTERN, EMAIL_PATTERN, NIT_HINT, NIT_PATTERN, NRC_HINT, NRC_PATTERN, PHONE_HINT, PHONE_PATTERN, formatDui, formatNit, formatNrc, formatPhone } from '../utils/formatters';
 import { 
   Users, 
   Search, 
@@ -16,22 +19,25 @@ import {
   FileCheck,
   Check,
   Car,
-  ChevronDown
+  ChevronDown,
+  Eye
 } from 'lucide-react';
 
 interface ClientesProps {
   clientes: Cliente[];
   vehiculos: Vehiculo[];
+  empleados: Usuario[];
   currentUser: Usuario;
-  onAddCliente: (c: Omit<Cliente, 'id'>) => void;
-  onUpdateCliente: (c: Cliente) => void;
-  onDeleteCliente: (id: string) => void;
-  onAddReporteCliente: (rep: Omit<ReporteTrabajador, 'id' | 'fecha'>) => void;
+  onAddCliente: (c: Omit<Cliente, 'id'>) => Promise<boolean>;
+  onUpdateCliente: (c: Cliente) => Promise<boolean>;
+  onDeleteCliente: (id: string) => Promise<boolean>;
+  onAddReporteCliente: (rep: NuevoReporte) => Promise<boolean>;
 }
 
 export function Clientes({ 
   clientes, 
   vehiculos, 
+  empleados,
   currentUser,
   onAddCliente, 
   onUpdateCliente, 
@@ -48,6 +54,8 @@ export function Clientes({
   const [isEditOpen, setIsEditOpen] = useState(false);
   const [isReportOpen, setIsReportOpen] = useState(false);
   const [selectedCliente, setSelectedCliente] = useState<Cliente | null>(null);
+  // Cliente cuyos vehículos activos (en revisión o en espera) se están consultando.
+  const [vehiculosCliente, setVehiculosCliente] = useState<Cliente | null>(null);
 
   // Form states
   const [formData, setFormData] = useState({
@@ -101,11 +109,11 @@ export function Clientes({
     setSelectedCliente(cli);
     setFormData({
       nombre: cli.nombre,
-      telefono: cli.telefono,
-      dui: cli.dui,
+      telefono: formatPhone(cli.telefono),
+      dui: formatDui(cli.dui),
       correo: cli.correo,
-      nit: cli.nit || '',
-      nrc: cli.nrc || '',
+      nit: formatNit(cli.nit || ''),
+      nrc: formatNrc(cli.nrc || ''),
       frecuenciaVisita: cli.frecuenciaVisita,
       direccion: cli.direccion,
       activo: cli.activo
@@ -121,39 +129,63 @@ export function Clientes({
     setIsReportOpen(true);
   };
 
-  // Submits
-  const handleAddSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!formData.nombre) return;
-    onAddCliente(formData);
-    setIsAddOpen(false);
+  const canEdit = isFrontDesk(currentUser);
+  const canDelete = isManagement(currentUser);
+  const [isSaving, setIsSaving] = useState(false);
+
+  /** Errores de formato y DUI repetido; el servidor valida lo mismo. */
+  const validateCliente = (excludeId?: string): string[] => {
+    const errors: string[] = [];
+    if (formData.dui && !DUI_PATTERN.test(formData.dui)) errors.push('El DUI debe tener 9 dígitos (00000000-0).');
+    const repetido = formData.dui && clientes.find(c => c.id !== excludeId && c.dui === formData.dui);
+    if (repetido) errors.push(`Ya existe un cliente registrado con el DUI ${formData.dui} (${repetido.nombre}).`);
+    if (formData.telefono && !PHONE_PATTERN.test(formData.telefono)) errors.push(PHONE_HINT);
+    if (formData.correo.trim() && !EMAIL_PATTERN.test(formData.correo.trim())) errors.push('Ingrese un correo válido (ej. nombre@dominio.com).');
+    if (formData.nit && !NIT_PATTERN.test(formData.nit)) errors.push(NIT_HINT);
+    if (formData.nrc && !NRC_PATTERN.test(formData.nrc)) errors.push(NRC_HINT);
+    return errors;
   };
 
-  const handleEditSubmit = (e: React.FormEvent) => {
+  // Submits: el modal solo se cierra si el servidor confirmó el cambio.
+  const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedCliente) return;
-    onUpdateCliente({
-      ...selectedCliente,
-      ...formData
-    });
-    setIsEditOpen(false);
+    if (!formData.nombre.trim() || isSaving) return;
+    const errors = validateCliente();
+    if (errors.length) { alert(errors.join('\n')); return; }
+    setIsSaving(true);
+    if (await onAddCliente(formData)) setIsAddOpen(false);
+    setIsSaving(false);
   };
 
-  // Create report loop (pipes into Reports database table -> Displays on Dashboard!)
-  const handleReportSubmit = (e: React.FormEvent) => {
+  const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedCliente || !reportNotes.trim()) return;
+    if (!selectedCliente || isSaving) return;
+    const errors = validateCliente(selectedCliente.id);
+    if (errors.length) { alert(errors.join('\n')); return; }
+    setIsSaving(true);
+    if (await onUpdateCliente({ ...selectedCliente, ...formData })) setIsEditOpen(false);
+    setIsSaving(false);
+  };
 
-    onAddReporteCliente({
-      empleadoId: currentUser.id,
-      empleadoNombre: selectedCliente.nombre, // We can store customer name as key for lookup
+  const handleDelete = async (c: Cliente) => {
+    if (window.confirm(`¿Seguro que desea eliminar a ${c.nombre}? Su historial de facturas se conserva.`)) await onDeleteCliente(c.id);
+  };
+
+  // El reporte queda vinculado al cliente y a quien lo registra.
+  const handleReportSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedCliente || !reportNotes.trim() || isSaving) return;
+    setIsSaving(true);
+    const ok = await onAddReporteCliente({
+      clienteId: selectedCliente.id,
       tipo: reportType,
       resumen: `Reporte de Cliente: ${selectedCliente.nombre}`,
-      notas: reportNotes
+      notas: reportNotes.trim()
     });
-
+    setIsSaving(false);
+    if (!ok) return;
     setIsReportOpen(false);
-    alert('Incidencia guardada con éxito. Se verá en la sección de "Reportes guardados" de la página principal.');
+    alert('Incidencia guardada con éxito. La gerencia la verá en "Reportes guardados".');
   };
 
   // Frequency badge color guide
@@ -183,14 +215,14 @@ export function Clientes({
           </p>
         </div>
 
-        <button
+        {canEdit && <button
           id="btn-open-add-cliente"
           onClick={handleOpenAdd}
-          className="flex items-center gap-1.5 text-xs font-black text-white bg-gradient-to-r from-orange-500 to-red-650 hover:brightness-105 px-4 py-3 rounded-xl shadow-lg shadow-orange-505/10 cursor-pointer uppercase tracking-wider scale-100 hover:scale-[1.02] active:scale-[0.98] transition-all"
+          className="flex items-center gap-1.5 text-xs font-black text-white bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-105 px-4 py-3 rounded-xl shadow-lg shadow-orange-505/10 cursor-pointer uppercase tracking-wider scale-100 hover:scale-[1.02] active:scale-[0.98] transition-all"
         >
           <UserPlus className="w-4 h-4" />
           <span>Agregar cliente</span>
-        </button>
+        </button>}
       </div>
 
       {/* Search and Filters */}
@@ -226,7 +258,7 @@ export function Clientes({
         {/* Mobile card list */}
         <div className="md:hidden divide-y divide-slate-800/80">
           {filteredClientes.map((c) => {
-            const associatedVeh = vehiculos.find(v => v.clienteId === c.id);
+            const activeVehs = vehiculosActivos(vehiculos, c.id);
             return (
               <div key={c.id} className="p-4 space-y-3 text-xs">
                 <div className="flex items-start justify-between gap-2">
@@ -253,35 +285,42 @@ export function Clientes({
                   <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold inline-block ${getFreqBadgeColor(c.frecuenciaVisita)}`}>
                     {c.frecuenciaVisita}
                   </span>
-                  {associatedVeh ? (
-                    <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-orange-500/10 text-orange-400 border border-orange-500/20 font-bold text-[10px]">
-                      <Car className="w-3.5 h-3.5" />
-                      <span>{associatedVeh.marca} ({associatedVeh.placa})</span>
-                    </div>
-                  ) : (
-                    <span className="text-slate-500 italic text-[10px]">Sin vehículo asignado</span>
-                  )}
+                  {activeVehs.length === 0 ? (
+                        <span className="text-slate-500 italic text-[10px]">Sin vehículo en el taller</span>
+                      ) : (
+                        <div className="inline-flex items-center gap-1.5">
+                          <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-orange-500/10 text-orange-700 border border-orange-500/20 font-bold text-[10px]">
+                            <Car className="w-3.5 h-3.5" />
+                            <span>{activeVehs.length === 1 ? `${activeVehs[0].marca} ${activeVehs[0].modelo} (${activeVehs[0].placa || 'En trámite'})` : `${activeVehs.length} vehículos en el taller`}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setVehiculosCliente(c)}
+                            className="p-1.5 text-orange-700 bg-slate-950 hover:bg-orange-600 hover:text-white border border-slate-800 rounded-lg transition-all cursor-pointer"
+                            title="Ver vehículos en el taller"
+                            aria-label={`Ver vehículos de ${c.nombre} en el taller`}
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
                 </div>
 
                 <div className="flex items-center justify-end gap-1.5 pt-1">
-                  <button
+                  {canEdit && <button
                     onClick={() => handleOpenEdit(c)}
                     className="p-2 text-orange-600 hover:text-white bg-slate-950 hover:bg-orange-600 border border-slate-800 rounded-xl transition-all cursor-pointer"
                     title="Editar"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    onClick={() => {
-                      if (window.confirm(`¿Seguro que desea eliminar a ${c.nombre}?`)) {
-                        onDeleteCliente(c.id);
-                      }
-                    }}
+                  </button>}
+                  {canDelete && <button
+                    onClick={() => void handleDelete(c)}
                     className="p-2 text-red-600 hover:text-white bg-slate-950 hover:bg-red-600 border border-slate-800 rounded-xl transition-all cursor-pointer"
                     title="Eliminar"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
-                  </button>
+                  </button>}
                   <button
                     onClick={() => handleOpenReport(c)}
                     className="p-2 text-indigo-600 hover:text-white bg-slate-950 hover:bg-indigo-600 border border-slate-800 rounded-xl transition-all cursor-pointer"
@@ -309,14 +348,14 @@ export function Clientes({
                 <th className="py-4 px-5 text-slate-400">Nombre / Teléfono</th>
                 <th className="py-4 px-5 text-slate-400">DUI</th>
                 <th className="py-4 px-5 text-slate-400">Frecuencia de visita</th>
-                <th className="py-4 px-5 text-slate-400">Vehículo Asociado</th>
+                <th className="py-4 px-5 text-slate-400">Vehículo en taller</th>
                 <th className="py-4 px-2.5 text-right text-slate-400">ACCIONES</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-800/80 text-xs">
               {filteredClientes.map((c) => {
                 // Page 11 constraint: "si cliente tiene vehículo que aparezca como opción"
-                const associatedVeh = vehiculos.find(v => v.clienteId === c.id);
+                const activeVehs = vehiculosActivos(vehiculos, c.id);
 
                 return (
                   <tr key={c.id} className="hover:bg-slate-850/30 transition-colors">
@@ -344,39 +383,46 @@ export function Clientes({
                     </td>
                     <td className="py-4 px-5">
                       {/* Live vehicle indicator lookup (Page 11 detail) */}
-                      {associatedVeh ? (
-                        <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-orange-500/10 text-orange-400 border border-orange-500/20 font-bold">
-                          <Car className="w-3.5 h-3.5" />
-                          <span>{associatedVeh.marca} ({associatedVeh.placa})</span>
-                        </div>
+                      {activeVehs.length === 0 ? (
+                        <span className="text-slate-500 italic text-[11px]">Sin vehículo en el taller</span>
                       ) : (
-                        <span className="text-slate-500 italic text-[11px]">Sin vehículo asignado</span>
+                        <div className="inline-flex items-center gap-1.5">
+                          <div className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg bg-orange-500/10 text-orange-700 border border-orange-500/20 font-bold text-[11px]">
+                            <Car className="w-3.5 h-3.5" />
+                            <span>{activeVehs.length === 1 ? `${activeVehs[0].marca} ${activeVehs[0].modelo} (${activeVehs[0].placa || 'En trámite'})` : `${activeVehs.length} vehículos en el taller`}</span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => setVehiculosCliente(c)}
+                            className="p-1.5 text-orange-700 bg-slate-950 hover:bg-orange-600 hover:text-white border border-slate-800 rounded-lg transition-all cursor-pointer"
+                            title="Ver vehículos en el taller"
+                            aria-label={`Ver vehículos de ${c.nombre} en el taller`}
+                          >
+                            <Eye className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       )}
                     </td>
                     <td className="py-4 px-5 text-right">
                       <div className="flex items-center justify-end gap-1.5">
                         
                         {/* Editar */}
-                        <button
+                        {canEdit && <button
                           onClick={() => handleOpenEdit(c)}
                           className="p-2 text-orange-600 hover:text-white bg-slate-950 hover:bg-orange-600 border border-slate-800 rounded-xl transition-all cursor-pointer"
                           title="Editar"
                         >
                           <Edit3 className="w-3.5 h-3.5" />
-                        </button>
+                        </button>}
 
                         {/* Eliminar (optional admin) */}
-                        <button
-                          onClick={() => {
-                            if (window.confirm(`¿Seguro que desea eliminar a ${c.nombre}?`)) {
-                              onDeleteCliente(c.id);
-                            }
-                          }}
+                        {canDelete && <button
+                          onClick={() => void handleDelete(c)}
                           className="p-2 text-red-600 hover:text-white bg-slate-950 hover:bg-red-600 border border-slate-800 rounded-xl transition-all cursor-pointer"
                           title="Eliminar"
                         >
                           <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+                        </button>}
 
                         {/* Reportar (Inserts customer logs, Page 3/17) */}
                         <button
@@ -441,9 +487,8 @@ export function Clientes({
                 <div>
                   <label className="block text-xs font-semibold text-slate-400 mb-1">Teléfono</label>
                   <input
-                    type="text"
                     value={formData.telefono}
-                    onChange={(e) => setFormData(prev => ({ ...prev, telefono: e.target.value }))}
+                    type="tel" inputMode="numeric" maxLength={9} onChange={(e) => setFormData(prev => ({ ...prev, telefono: formatPhone(e.target.value) }))}
                     placeholder="Ej. 7850-2412"
                     className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-semibold"
                   />
@@ -457,7 +502,7 @@ export function Clientes({
                     type="text"
                     required
                     value={formData.dui}
-                    onChange={(e) => setFormData(prev => ({ ...prev, dui: e.target.value }))}
+                    inputMode="numeric" maxLength={10} onChange={(e) => setFormData(prev => ({ ...prev, dui: formatDui(e.target.value) }))}
                     placeholder="Ej. 05128362-9"
                     className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-mono"
                   />
@@ -481,7 +526,7 @@ export function Clientes({
                   <input
                     type="text"
                     value={formData.nit}
-                    onChange={(e) => setFormData(prev => ({ ...prev, nit: e.target.value }))}
+                    inputMode="numeric" maxLength={17} onChange={(e) => setFormData(prev => ({ ...prev, nit: formatNit(e.target.value) }))}
                     placeholder="0614-230985-102-1"
                     className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-mono"
                   />
@@ -491,7 +536,7 @@ export function Clientes({
                   <input
                     type="text"
                     value={formData.nrc}
-                    onChange={(e) => setFormData(prev => ({ ...prev, nrc: e.target.value }))}
+                    inputMode="numeric" maxLength={9} onChange={(e) => setFormData(prev => ({ ...prev, nrc: formatNrc(e.target.value) }))}
                     placeholder="Ej. 123456-7"
                     className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-mono"
                   />
@@ -591,9 +636,8 @@ export function Clientes({
                 <div>
                   <label className="block text-xs font-semibold text-slate-400 mb-1">Teléfono</label>
                   <input
-                    type="text"
                     value={formData.telefono}
-                    onChange={(e) => setFormData(prev => ({ ...prev, telefono: e.target.value }))}
+                    type="tel" inputMode="numeric" maxLength={9} onChange={(e) => setFormData(prev => ({ ...prev, telefono: formatPhone(e.target.value) }))}
                     className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-semibold"
                   />
                 </div>
@@ -606,7 +650,7 @@ export function Clientes({
                     type="text"
                     required
                     value={formData.dui}
-                    onChange={(e) => setFormData(prev => ({ ...prev, dui: e.target.value }))}
+                    inputMode="numeric" maxLength={10} onChange={(e) => setFormData(prev => ({ ...prev, dui: formatDui(e.target.value) }))}
                     className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-mono"
                   />
                 </div>
@@ -627,7 +671,7 @@ export function Clientes({
                   <input
                     type="text"
                     value={formData.nit}
-                    onChange={(e) => setFormData(prev => ({ ...prev, nit: e.target.value }))}
+                    inputMode="numeric" maxLength={17} onChange={(e) => setFormData(prev => ({ ...prev, nit: formatNit(e.target.value) }))}
                     className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-mono"
                   />
                 </div>
@@ -636,7 +680,7 @@ export function Clientes({
                   <input
                     type="text"
                     value={formData.nrc}
-                    onChange={(e) => setFormData(prev => ({ ...prev, nrc: e.target.value }))}
+                    inputMode="numeric" maxLength={9} onChange={(e) => setFormData(prev => ({ ...prev, nrc: formatNrc(e.target.value) }))}
                     className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-mono"
                   />
                 </div>
@@ -689,6 +733,15 @@ export function Clientes({
 
 
       {/* Modal 3: Reportar comportamiento Cliente (Page 9/17 style) */}
+      {vehiculosCliente && (
+        <VehiculosClienteModal
+          cliente={vehiculosCliente}
+          vehiculos={vehiculosActivos(vehiculos, vehiculosCliente.id)}
+          empleados={empleados}
+          onClose={() => setVehiculosCliente(null)}
+        />
+      )}
+
       {isReportOpen && selectedCliente && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-sm flex items-center justify-center p-4 z-50 text-slate-200">
           <div className="bg-slate-900 border border-slate-800 shadow-2xl w-full max-w-md rounded-3xl overflow-hidden animate-in fade-in zoom-in-95 duration-250">
@@ -752,7 +805,7 @@ export function Clientes({
                 </button>
                 <button
                   type="submit"
-                  className="text-xs font-black text-white bg-red-650 hover:brightness-105 px-5 py-2.5 rounded-xl shadow-lg cursor-pointer uppercase tracking-wider"
+                  className="text-xs font-black text-white bg-red-600 hover:brightness-105 px-5 py-2.5 rounded-xl shadow-lg cursor-pointer uppercase tracking-wider"
                 >
                   Guardar reporte
                 </button>

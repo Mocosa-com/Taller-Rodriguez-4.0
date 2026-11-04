@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from 'react';
-import { Cliente, Vehiculo, Producto, Oferta, Factura, FacturaItem, TurnoCaja } from '../types';
+import { Cliente, Vehiculo, Producto, Oferta, Factura, FacturaItem, NuevaFactura, TurnoCaja } from '../types';
 import { downloadInvoicePdf } from '../utils/invoicePdf';
+import { IVA_RATE, previewTotals } from '../utils/invoiceMath';
+import { todayLocal } from '../utils/dates';
 import { 
   ReceiptText, 
   Search, 
@@ -26,7 +28,7 @@ interface FacturacionProps {
   ofertas: Oferta[];
   activeTurno: TurnoCaja | null;
   cashierName: string;
-  onEmitirFactura: (fact: Omit<Factura, 'id' | 'codigo' | 'fecha'>) => Promise<Factura>;
+  onEmitirFactura: (fact: NuevaFactura) => Promise<Factura>;
 }
 
 export function Facturacion({ 
@@ -41,10 +43,14 @@ export function Facturacion({
 
   // Selected bill-to info
   const [selectedClienteId, setSelectedClienteId] = useState<string>('');
+  // Cliente rápido: solo el nombre, sin registrarlo (Consumidor Final y sin vehículo).
+  const [clienteManual, setClienteManual] = useState(false);
+  const [clienteNombreManual, setClienteNombreManual] = useState('');
   const [selectedVehiculoId, setSelectedVehiculoId] = useState<string>('');
   const [factType, setFactType] = useState<'Consumidor Final' | 'Crédito Fiscal'>('Consumidor Final');
   const [selectedOfertaId, setSelectedOfertaId] = useState<string>('');
   const [customDiscount, setCustomDiscount] = useState<number>(0);
+  const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Cart list
   const [cartItems, setCartItems] = useState<FacturaItem[]>([]);
@@ -68,19 +74,19 @@ export function Facturacion({
     }
   }, [selectedClienteId]);
 
-  // Handle offer calculations
-  const activeOferta = ofertas.find(o => o.id === selectedOfertaId && o.activo);
+  // Solo ofertas activas y vigentes hoy (el servidor vuelve a validarlo al facturar).
+  const today = todayLocal();
+  const ofertasVigentes = ofertas.filter(o => o.activo && o.fechaInicio <= today && o.fechaFin >= today);
+  const activeOferta = ofertasVigentes.find(o => o.id === selectedOfertaId);
   const currentDiscountPct = activeOferta ? activeOferta.porcentajeDescuento : customDiscount;
+  const offerProductMissing = Boolean(activeOferta?.idProducto && !cartItems.some(it => it.productoId === activeOferta.idProducto));
 
-  // Cart calculations
-  const rawSubtotal = cartItems.reduce((acc, it) => acc + (it.precioUnitario * it.cantidad), 0);
-  const discountAmount = (rawSubtotal * currentDiscountPct) / 100;
-  const subtotalWithDiscount = rawSubtotal - discountAmount;
-  
-  // El Salvador standard values: Total includes IVA (13%)
-  const totalFactura = subtotalWithDiscount;
-  const standardIvaAmount = totalFactura * 0.13; // 13% IVA
-  const baseBeforeIva = totalFactura / 1.13;
+  // Vista previa con la misma fórmula del servidor (precios con IVA incluido).
+  const totals = previewTotals(cartItems, currentDiscountPct, activeOferta?.idProducto);
+  const discountAmount = totals.discount;
+  const totalFactura = totals.total;
+  const standardIvaAmount = totals.tax;
+  const baseBeforeIva = totals.taxableBase;
 
   // Calculator effect
   useEffect(() => {
@@ -148,14 +154,19 @@ export function Facturacion({
   // Submit invoice processing
   const handleProcessFactura = async (e: React.FormEvent) => {
     e.preventDefault();
-    
+    if (isSubmitting) return;
+
     if (!activeTurno) {
       alert('ERROR: No se puede facturar porque la caja registradora se encuentra CERRADA. Por favor, abra caja primero.');
       return;
     }
 
-    if (!selectedClienteId) {
-      alert('Por favor seleccione un Cliente.');
+    if (clienteManual ? clienteNombreManual.trim().length < 2 : !selectedClienteId) {
+      alert(clienteManual ? 'Escriba el nombre del cliente (mínimo 2 caracteres).' : 'Por favor seleccione un Cliente.');
+      return;
+    }
+    if (clienteManual && factType === 'Crédito Fiscal') {
+      alert('El Crédito Fiscal requiere un cliente registrado con NIT y NRC.');
       return;
     }
 
@@ -164,21 +175,27 @@ export function Facturacion({
       return;
     }
 
-    const client = clientes.find(c => c.id === selectedClienteId);
-    const vehicle = vehiculos.find(v => v.id === selectedVehiculoId);
+    if (offerProductMissing) {
+      alert('La oferta seleccionada aplica a un producto que no está en el carrito.');
+      return;
+    }
 
+    const client = clientes.find(c => c.id === selectedClienteId);
+    if (!clienteManual && factType === 'Crédito Fiscal' && (!client?.nit || !client?.nrc)) {
+      alert('Para emitir Crédito Fiscal el cliente debe tener NIT y NRC registrados. Complételos en Clientes.');
+      return;
+    }
+
+    setIsSubmitting(true);
     try {
       const issuedInvoice = await onEmitirFactura({
-        clienteId: selectedClienteId,
-        clienteNombre: client ? client.nombre : 'Consumidor Final',
-        vehiculoId: selectedVehiculoId || undefined,
-        vehiculoPlaca: vehicle ? vehicle.placa : undefined,
+        clienteId: clienteManual ? undefined : selectedClienteId,
+        clienteNombre: clienteManual ? clienteNombreManual.trim() : undefined,
+        vehiculoId: clienteManual ? undefined : selectedVehiculoId || undefined,
         tipo: factType,
-        total: totalFactura,
-        items: cartItems,
-        ofertaId: selectedOfertaId || undefined,
-        descuento: discountAmount,
-        estado: 'Activa'
+        ofertaId: activeOferta?.id,
+        descuentoManual: activeOferta ? undefined : customDiscount,
+        items: cartItems.map(item => ({ productoId: item.productoId, cantidad: item.cantidad }))
       });
 
       setCartItems([]);
@@ -186,6 +203,7 @@ export function Facturacion({
       setCambioDue(null);
       setSelectedOfertaId('');
       setCustomDiscount(0);
+      setClienteNombreManual('');
 
       try {
         await downloadInvoicePdf(issuedInvoice, cashierName);
@@ -197,7 +215,9 @@ export function Facturacion({
     } catch (error) {
       console.error('No se pudo procesar la factura.', error);
       const details = error instanceof Error ? `\n${error.message}` : '';
-      alert(`No se pudo procesar la factura. Verifique la conexión e inténtelo de nuevo.${details}`);
+      alert(`No se pudo procesar la factura.${details}`);
+    } finally {
+      setIsSubmitting(false);
     }
   };
 
@@ -252,7 +272,46 @@ export function Facturacion({
 
           {/* Client select */}
           <div className="space-y-1.5">
-            <label className="block text-[10px] font-bold uppercase text-slate-400 tracking-widest">Cliente Facturador</label>
+            <div className="flex items-center justify-between gap-2">
+              <label className="block text-[10px] font-bold uppercase text-slate-400 tracking-widest">Cliente Facturador</label>
+              <div className="flex bg-slate-950 border border-slate-800 rounded-lg p-0.5 text-[10px] font-bold" role="tablist">
+                {([['registrado', 'Registrado'], ['manual', 'Escribir nombre']] as const).map(([modo, label]) => {
+                  const activo = (modo === 'manual') === clienteManual;
+                  return (
+                    <button
+                      key={modo}
+                      type="button"
+                      role="tab"
+                      aria-selected={activo}
+                      onClick={() => {
+                        const manual = modo === 'manual';
+                        setClienteManual(manual);
+                        if (manual) { setSelectedClienteId(''); setFactType('Consumidor Final'); }
+                      }}
+                      className={`px-2 py-1 rounded-md transition-colors cursor-pointer ${activo ? 'bg-violet-600 text-white' : 'text-slate-400 hover:text-slate-100'}`}
+                    >
+                      {label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+            {clienteManual ? (
+              <>
+                <input
+                  id="input-bill-client-name"
+                  type="text"
+                  maxLength={150}
+                  value={clienteNombreManual}
+                  onChange={(e) => setClienteNombreManual(e.target.value)}
+                  placeholder="Nombre del cliente, ej. Juan Pérez"
+                  className="w-full text-xs bg-slate-950 border border-slate-800 text-slate-100 rounded-xl p-3 outline-none focus:border-violet-500 transition-colors font-bold"
+                />
+                <p className="text-[10px] text-slate-500 leading-snug">
+                  Factura rápida de Consumidor Final. El cliente no se registra; para Crédito Fiscal o asociar un vehículo use un cliente registrado.
+                </p>
+              </>
+            ) : (
             <select
               id="select-bill-client"
               value={selectedClienteId}
@@ -266,6 +325,7 @@ export function Facturacion({
                 </option>
               ))}
             </select>
+            )}
           </div>
 
           {/* Vehicle associated select */}
@@ -306,7 +366,7 @@ export function Facturacion({
                 className="w-full text-xs bg-slate-950 border border-slate-800 text-slate-250 rounded-xl p-3 outline-none focus:border-violet-500 cursor-pointer font-extrabold"
               >
                 <option value="Consumidor Final" className="bg-slate-950">Factura de Consumidor Final</option>
-                <option value="Crédito Fiscal" className="bg-slate-950">Comprobante de Crédito Fiscal (CCF)</option>
+                <option value="Crédito Fiscal" className="bg-slate-950" disabled={clienteManual}>Comprobante de Crédito Fiscal (CCF){clienteManual ? ' — requiere cliente registrado' : ''}</option>
               </select>
             </div>
 
@@ -319,7 +379,7 @@ export function Facturacion({
                   className="w-full text-xs bg-slate-950 border border-slate-800 text-slate-250 rounded-xl p-3 outline-none focus:border-violet-500 cursor-pointer text-slate-300"
                 >
                   <option value="" className="bg-slate-950">Ninguna</option>
-                  {ofertas.filter(o => o.activo).map(of => (
+                  {ofertasVigentes.map(of => (
                     <option key={of.id} value={of.id} className="bg-slate-950">{of.nombre} ({of.porcentajeDescuento}%)</option>
                   ))}
                 </select>
@@ -502,13 +562,13 @@ export function Facturacion({
                 <span className="font-mono">${baseBeforeIva.toFixed(2)}</span>
               </div>
               <div className="flex justify-between">
-                <span>IVA 13%:</span>
+                <span>IVA {Math.round(IVA_RATE * 100)}% (incluido):</span>
                 <span className="font-mono">${standardIvaAmount.toFixed(2)}</span>
               </div>
               {discountAmount > 0 && (
                 <div className="flex justify-between text-violet-400 font-bold">
                   <span>Descuento Aplicado:</span>
-                  <span className="font-mono">-${discountAmount.toFixed(2)} ({-currentDiscountPct}%)</span>
+                  <span className="font-mono">-${discountAmount.toFixed(2)} ({currentDiscountPct}%{activeOferta?.idProducto ? ' en producto de oferta' : ''})</span>
                 </div>
               )}
             </div>
@@ -536,12 +596,16 @@ export function Facturacion({
             </div>
 
             {/* Total display is inside checkout button or beside it */}
+            {offerProductMissing && (
+              <p className="text-[10px] text-amber-400 font-bold">La oferta aplica a un producto que no está en el carrito.</p>
+            )}
             <button
               onClick={handleProcessFactura}
+              disabled={isSubmitting}
               className="w-full text-center py-3.5 text-xs font-black text-white bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:brightness-105 rounded-xl shadow-lg shadow-violet-500/20 cursor-pointer uppercase tracking-wider flex items-center justify-center gap-2 transition-all"
             >
               <Calculator className="w-4 h-4" />
-              <span>Pagar e Imprimir • Total: ${totalFactura.toFixed(2)}</span>
+              <span>{isSubmitting ? 'Procesando...' : `Pagar e Imprimir • Total: $${totalFactura.toFixed(2)}`}</span>
             </button>
           </div>
 

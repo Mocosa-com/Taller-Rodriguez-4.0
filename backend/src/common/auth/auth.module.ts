@@ -1,14 +1,12 @@
 import { Global, Module } from '@nestjs/common';
 import { APP_GUARD } from '@nestjs/core';
-import { ConfigModule } from '@nestjs/config';
-import { DatabaseModule } from '../database/database.module';
 import { JwtGuard } from './jwt.guard';
 import { RolesGuard } from './roles.guard';
 
+// Ambos guards son globales: todo endpoint requiere token salvo los marcados con @Public().
 @Global()
 @Module({
-  imports: [ConfigModule, DatabaseModule],
-  providers: [JwtGuard, { provide: APP_GUARD, useClass: JwtGuard }, { provide: APP_GUARD, useClass: RolesGuard }],
+  providers: [JwtGuard, { provide: APP_GUARD, useExisting: JwtGuard }, { provide: APP_GUARD, useClass: RolesGuard }],
   exports: [JwtGuard],
 })
 export class AuthCommonModule {}

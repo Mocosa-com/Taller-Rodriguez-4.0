@@ -1,83 +1,55 @@
 # Backend Taller Rodriguez
 
-Primera fase local basada en NestJS, Fastify, Prisma y PostgreSQL. La configuracion cambia entre PC y VPS mediante variables de entorno; el codigo y las migraciones son los mismos.
-
-## Requisitos
-
-- Node.js 24 LTS o superior compatible.
-- Docker Desktop con el motor Linux activo.
+NestJS + Fastify + Prisma + PostgreSQL. La configuracion cambia entre PC y VPS solo mediante variables de entorno (`.env.example`); al arrancar se valida y la API no inicia si falta algo critico (por ejemplo un `JWT_ACCESS_SECRET` corto).
 
 ## Ejecutar en local
 
-Desde esta carpeta:
-
 ```bash
+cp .env.example .env
 npm install
 docker compose up -d
 npx prisma migrate deploy
-npm run prisma:seed
+npm run prisma:seed        # solo desarrollo: 00000000-0 / TallerLocal2026!
 npm run start:dev
 ```
 
-API: `http://localhost:3001/api/v1`
+- API: `http://localhost:3001/api/v1`
+- OpenAPI/Swagger (solo fuera de produccion): `http://localhost:3001/docs`
+- Salud: `/api/v1/health` (proceso) y `/api/v1/health/ready` (base de datos)
 
-Documentacion OpenAPI: `http://localhost:3001/docs`
-
-Health check: `http://localhost:3001/api/v1/health`
-
-Usuario seed:
-
-- Identificador: `00000000-0`
-- Contrasena: `TallerLocal2026!`
-
-La contrasena es solo para evaluacion local. Debe cambiarse antes de cualquier despliegue.
-
-## Comandos de calidad
+## Calidad
 
 ```bash
-npm run lint
-npm run build
-npx prisma validate
-npx prisma generate
+npm run lint && npm test && npm run build
+node test/api-smoke.mjs http://127.0.0.1:3001/api/v1   # 70 pruebas E2E contra la API local con seed
 ```
 
-Para cambiar el esquema durante desarrollo:
+## Base de datos
 
-```bash
-npx prisma migrate dev --name descripcion-del-cambio
-```
+- Esquema: `prisma/schema.prisma`. Reglas que Prisma no modela (CHECK de montos y stock no negativo, una sola caja abierta, secuencia de facturas) estan en `prisma/migrations/0002_hardening/migration.sql`.
+- Cambios de esquema en desarrollo: `npx prisma migrate dev --name descripcion`.
+- En el VPS las migraciones se aplican solas al iniciar el contenedor (`prisma migrate deploy`).
 
-En VPS solo se usa:
+## Endpoints
 
-```bash
-npx prisma migrate deploy
-```
+| Modulo | Rutas |
+|---|---|
+| Sesion | `POST /auth/login`, `POST /auth/refresh`, `POST /auth/logout`, `GET/PATCH /auth/me`, `PATCH /auth/me/password` |
+| Empleados | `GET/POST /users`, `PATCH/DELETE /users/:id` |
+| Clientes | `GET/POST /customers`, `GET/PATCH/DELETE /customers/:id` |
+| Vehiculos | `GET/POST /vehicles`, `GET/PATCH /vehicles/:id`, `POST /vehicles/:id/deliver`, `POST /vehicles/:id/tasks`, `DELETE /vehicles/:id/tasks/:taskId` |
+| Inventario | `GET/POST /products`, `GET/PATCH/DELETE /products/:id`, `POST /products/:id/stock-adjustments` |
+| Proveedores | `GET/POST /suppliers`, `PATCH/DELETE /suppliers/:id` |
+| Ofertas | `GET/POST /offers`, `PATCH/DELETE /offers/:id` |
+| Caja | `GET /cash/active`, `GET /cash/shifts`, `POST /cash/shifts`, `POST /cash/shifts/:id/close` |
+| Facturacion | `GET /invoices?from=AAAA-MM-DD&to=`, `GET /invoices/:id`, `POST /invoices`, `POST /invoices/:id/annul` |
+| Personal | `GET/POST /reports`, `DELETE /reports/:id`, `GET/POST /salary-payments`, `GET/POST /vacations`, `PATCH /vacations/:id/status`, `DELETE /vacations/:id` |
+| Dashboard | `GET /dashboard/summary` |
 
-## Endpoints funcionales de esta fase
+La emision de factura es una sola transaccion: valida caja abierta, cliente (NIT/NRC para Credito Fiscal), vehiculo del cliente, productos, oferta vigente y stock; calcula descuentos e IVA en el servidor; descuenta inventario de forma atomica (nunca negativo); registra movimientos y auditoria; y suma al efectivo esperado del turno. La anulacion es idempotente y revierte inventario y caja.
 
-- `POST /api/v1/auth/login`
-- `GET /api/v1/auth/me`
-- `GET/POST/PATCH/DELETE /api/v1/customers`
-- `GET/POST/PATCH/DELETE /api/v1/products`
-- `GET/POST/PATCH /api/v1/vehicles`
-- `POST /api/v1/vehicles/:id/deliver`
-- `GET /api/v1/cash/active`
-- `GET /api/v1/cash/shifts`
-- `POST /api/v1/cash/shifts`
-- `POST /api/v1/cash/shifts/:id/close`
-- `GET /api/v1/invoices`
-- `POST /api/v1/invoices`
-- `GET /api/v1/dashboard/summary`
+Las acciones sensibles (inicios de sesion, facturas, anulaciones, caja, precios, inventario, empleados) quedan en la tabla `AuditLog`.
 
-La emision de factura se ejecuta en una transaccion serializable: valida caja, cliente, productos, oferta y stock; calcula IVA en el servidor; crea factura e items; descuenta inventario; registra movimiento y actualiza el efectivo esperado.
+## Produccion
 
-## Paso a VPS
-
-1. Copiar `.env.example` a `.env` en el servidor.
-2. Cambiar `DATABASE_URL`, secretos JWT, `CORS_ORIGIN` y credenciales de PostgreSQL.
-3. No publicar el puerto de PostgreSQL a Internet.
-4. Ejecutar la imagen con el `Dockerfile` y dejar Nginx como proxy HTTPS.
-5. Ejecutar migraciones con `prisma migrate deploy`.
-6. Crear el primer usuario con una herramienta segura o un seed controlado; no reutilizar la contrasena local.
-
-No se guardan archivos de usuario en PostgreSQL en esta fase. Fotos y documentos se conectarán después a almacenamiento S3 compatible, conservando solo sus URLs.
+Ver `../DEPLOY.md`. Primer usuario: `node dist/cli/create-admin.js` con `ADMIN_DUI`, `ADMIN_NAME` y `ADMIN_PASSWORD`.

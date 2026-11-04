@@ -1,28 +1,33 @@
 import React, { useState } from 'react';
 import { Proveedor } from '../types';
-import { 
-  Truck, 
-  Plus, 
-  Trash2, 
-  MapPin, 
-  Phone, 
-  Mail, 
-  X, 
+import { formatPhone } from '../utils/formatters';
+import {
+  Truck,
+  Plus,
+  Trash2,
+  MapPin,
+  Phone,
+  Mail,
+  X,
   Edit3
 } from 'lucide-react';
 
 interface ProveedoresProps {
   proveedores: Proveedor[];
-  onAddProveedor: (p: Omit<Proveedor, 'id'>) => void;
-  onUpdateProveedor: (p: Proveedor) => void;
-  onDeleteProveedor: (id: string) => void;
+  canEdit: boolean;
+  canDelete: boolean;
+  onAddProveedor: (p: Omit<Proveedor, 'id'>) => Promise<boolean>;
+  onUpdateProveedor: (p: Proveedor) => Promise<boolean>;
+  onDeleteProveedor: (id: string) => Promise<boolean>;
 }
 
-export function Proveedores({ 
-  proveedores, 
-  onAddProveedor, 
-  onUpdateProveedor, 
-  onDeleteProveedor 
+export function Proveedores({
+  proveedores,
+  canEdit,
+  canDelete,
+  onAddProveedor,
+  onUpdateProveedor,
+  onDeleteProveedor
 }: ProveedoresProps) {
 
   // Left form
@@ -42,22 +47,28 @@ export function Proveedores({
 
   // Departments list El Salvador
   const departamentos = [
-    'San Salvador', 'Santa Ana', 'San Miguel', 'La Libertad', 'Sonsonate', 
-    'Ahuachapán', 'La Paz', 'La Unión', 'Cuscatlán', 'Chalatenango', 
+    'San Salvador', 'Santa Ana', 'San Miguel', 'La Libertad', 'Sonsonate',
+    'Ahuachapán', 'La Paz', 'La Unión', 'Cuscatlán', 'Chalatenango',
     'Cabañas', 'San Vicente', 'Usulután', 'Morazán'
   ];
 
-  const handleSubmit = (e: React.FormEvent) => {
+  const [isSaving, setIsSaving] = useState(false);
+
+  // Sin datos inventados: teléfono y correo vacíos se guardan vacíos.
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!nombre) return;
-    onAddProveedor({
-      nombre,
-      telefono: telefono || '2200-0000',
-      locacion: tipo === 'Nacional' ? locacion : (pais || 'Externo'),
-      correo: correo || 'ventas@proveedor.com',
+    if (!nombre.trim() || isSaving) return;
+    setIsSaving(true);
+    const ok = await onAddProveedor({
+      nombre: nombre.trim(),
+      telefono: telefono.trim(),
+      locacion: tipo === 'Nacional' ? locacion : (pais.trim() || 'Externo'),
+      correo: correo.trim(),
       tipo,
-      pais: tipo === 'Internacional' ? (pais || 'Internacional') : undefined
+      pais: tipo === 'Internacional' ? (pais.trim() || undefined) : undefined
     });
+    setIsSaving(false);
+    if (!ok) return;
 
     setNombre('');
     setTelefono('');
@@ -78,18 +89,21 @@ export function Proveedores({
     setPais(prov.pais || '');
   };
 
-  const handleEditSubmit = (e: React.FormEvent) => {
+  const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedProv) return;
-    onUpdateProveedor({
+    if (!selectedProv || isSaving) return;
+    setIsSaving(true);
+    const ok = await onUpdateProveedor({
       ...selectedProv,
-      nombre,
-      telefono,
-      locacion: tipo === 'Nacional' ? locacion : (pais || 'Externo'),
-      correo,
+      nombre: nombre.trim(),
+      telefono: telefono.trim(),
+      locacion: tipo === 'Nacional' ? locacion : (pais.trim() || 'Externo'),
+      correo: correo.trim(),
       tipo,
-      pais: tipo === 'Internacional' ? pais : undefined
+      pais: tipo === 'Internacional' ? pais.trim() : undefined
     });
+    setIsSaving(false);
+    if (!ok) return;
 
     setSelectedProv(null);
     setNombre('');
@@ -120,7 +134,8 @@ export function Proveedores({
             {selectedProv ? 'Editar Proveedor' : 'Agregar proveedor'}
           </h3>
 
-          <form onSubmit={selectedProv ? handleEditSubmit : handleSubmit} className="space-y-4 text-xs font-semibold text-slate-300">
+          {!canEdit && <p className="text-[11px] text-slate-400">Su cargo solo permite consultar proveedores.</p>}
+          <form onSubmit={(e) => void (selectedProv ? handleEditSubmit(e) : handleSubmit(e))} hidden={!canEdit} className="space-y-4 text-xs font-semibold text-slate-300">
             <div>
               <label className="block mb-1.5 text-slate-400">Nombre del proveedor *</label>
               <input
@@ -140,8 +155,8 @@ export function Proveedores({
                   type="button"
                   onClick={() => setTipo('Nacional')}
                   className={`py-1.5 rounded-lg text-center font-bold transition-all ${
-                    tipo === 'Nacional' 
-                      ? 'bg-violet-600 text-white' 
+                    tipo === 'Nacional'
+                      ? 'bg-violet-600 text-white'
                       : 'text-slate-400 hover:text-white hover:bg-violet-600'
                   }`}
                 >
@@ -151,8 +166,8 @@ export function Proveedores({
                   type="button"
                   onClick={() => setTipo('Internacional')}
                   className={`py-1.5 rounded-lg text-center font-bold transition-all ${
-                    tipo === 'Internacional' 
-                      ? 'bg-violet-600 text-white' 
+                    tipo === 'Internacional'
+                      ? 'bg-violet-600 text-white'
                       : 'text-slate-400 hover:text-white hover:bg-violet-600'
                   }`}
                 >
@@ -192,10 +207,11 @@ export function Proveedores({
             <div>
               <label className="block mb-1.5 font-sans text-slate-400">Número de Teléfono</label>
               <input
-                type="text"
+                type="tel"
+                maxLength={tipo === 'Nacional' ? 9 : 30}
                 value={telefono}
-                onChange={(e) => setTelefono(e.target.value)}
-                placeholder="2234-9871"
+                onChange={(e) => setTelefono(tipo === 'Nacional' ? formatPhone(e.target.value) : e.target.value)}
+                placeholder={tipo === 'Nacional' ? '2234-9871' : '+1 305 555 0100'}
                 className="w-full text-xs bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 outline-none focus:border-violet-500 transition-colors font-mono"
               />
             </div>
@@ -242,7 +258,7 @@ export function Proveedores({
 
         {/* Right Table View list (8 spans) */}
         <div className="lg:col-span-8 bg-slate-900/40 backdrop-blur-md p-5 rounded-3xl border border-slate-800 flex flex-col space-y-4 shadow-sm">
-          
+
           {/* Filters & Search Row */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
             {/* National / International selector */}
@@ -253,8 +269,8 @@ export function Proveedores({
                   type="button"
                   onClick={() => setFilterTipo(t)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                    filterTipo === t 
-                      ? 'bg-violet-600 text-white' 
+                    filterTipo === t
+                      ? 'bg-violet-600 text-white'
                       : 'text-slate-400 hover:text-white hover:bg-violet-600'
                   }`}
                 >
@@ -289,15 +305,15 @@ export function Proveedores({
                 {proveedores.filter(p => {
                   const provTipo = p.tipo || 'Nacional';
                   if (filterTipo !== 'Todos' && provTipo !== filterTipo) return false;
-                  
+
                   const query = searchQuery.toLowerCase();
                   if (!query) return true;
-                  
+
                   const matchesNombre = p.nombre.toLowerCase().includes(query);
                   const matchesLocacion = p.locacion.toLowerCase().includes(query);
                   const matchesPais = p.pais ? p.pais.toLowerCase().includes(query) : false;
                   const matchesCorreo = p.correo ? p.correo.toLowerCase().includes(query) : false;
-                  
+
                   return matchesNombre || matchesLocacion || matchesPais || matchesCorreo;
                 }).map((p) => {
                   const provTipo = p.tipo || 'Nacional';
@@ -320,8 +336,8 @@ export function Proveedores({
                       </td>
                       <td className="py-4 px-4 font-semibold text-slate-300">
                         <span className={`px-2 py-0.5 rounded text-[9px] font-bold uppercase tracking-wider ${
-                          provTipo === 'Nacional' 
-                            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/15' 
+                          provTipo === 'Nacional'
+                            ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/15'
                             : 'bg-violet-500/10 text-violet-300 border border-violet-500/15'
                         }`}>
                           {provTipo}
@@ -342,27 +358,25 @@ export function Proveedores({
                       </td>
                       <td className="py-4 px-4 text-right animate-none">
                         <div className="flex justify-end gap-1.5">
-                          
+
                           <button
+                            hidden={!canEdit}
                             onClick={() => handleOpenEdit(p)}
                             className="p-2 text-orange-400 bg-slate-950 hover:bg-orange-650/30 border border-slate-800 rounded-xl transition-all cursor-pointer"
                             title="Editar"
                           >
                             <Edit3 className="w-3.5 h-3.5" />
                           </button>
-  
+
                           <button
-                            onClick={() => {
-                              if (window.confirm(`¿Seguro que desea eliminar al proveedor ${p.nombre}?`)) {
-                                onDeleteProveedor(p.id);
-                              }
-                            }}
-                            className="p-2 text-red-400 bg-slate-950 hover:bg-red-650/30 border border-slate-800 rounded-xl transition-all cursor-pointer"
+                            hidden={!canDelete}
+                            onClick={() => { if (window.confirm(`¿Seguro que desea eliminar al proveedor ${p.nombre}?`)) void onDeleteProveedor(p.id); }}
+                            className="p-2 text-red-400 bg-slate-950 hover:bg-red-600/30 border border-slate-800 rounded-xl transition-all cursor-pointer"
                             title="Eliminar"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
-  
+
                         </div>
                       </td>
                     </tr>

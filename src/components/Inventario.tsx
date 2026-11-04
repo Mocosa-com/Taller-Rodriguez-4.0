@@ -1,17 +1,18 @@
 import React, { useRef, useState } from 'react';
 import { Producto, Proveedor } from '../types';
-import { 
-  Package, 
-  Search, 
-  Plus, 
-  Minus, 
-  Download, 
-  Upload, 
-  Edit3, 
-  Trash2, 
-  ChevronDown, 
-  X, 
-  Warehouse, 
+import { todayLocal } from '../utils/dates';
+import {
+  Package,
+  Search,
+  Plus,
+  Minus,
+  Download,
+  Upload,
+  Edit3,
+  Trash2,
+  ChevronDown,
+  X,
+  Warehouse,
   AlertTriangle,
   PlusCircle,
   FileText
@@ -20,17 +21,30 @@ import {
 interface InventarioProps {
   productos: Producto[];
   proveedores: Proveedor[];
-  onAddProducto: (p: Omit<Producto, 'id'>) => void | Promise<void>;
-  onUpdateProducto: (p: Producto) => void;
-  onDeleteProducto: (id: string) => void;
-  onAdjustStock: (id: string, qty: number) => void;
+  canEdit: boolean;
+  canDelete: boolean;
+  onAddProducto: (p: Omit<Producto, 'id'>) => Promise<boolean>;
+  onUpdateProducto: (p: Producto) => Promise<boolean>;
+  onDeleteProducto: (id: string) => Promise<boolean>;
+  onAdjustStock: (id: string, qty: number, motivo?: string) => Promise<boolean>;
 }
 
-export function Inventario({ 
-  productos, 
-  proveedores, 
-  onAddProducto, 
-  onUpdateProducto, 
+const BASE_CATEGORIES = ['Aceites y fluidos', 'Eléctrico', 'Frenos', 'Llantas', 'Motor', 'Suspensión', 'Transmisión'];
+
+// Evita inyección de fórmulas al abrir el CSV en Excel (celdas que empiezan con =, +, -, @).
+const escapeCsv = (value: unknown) => {
+  const text = String(value ?? '');
+  const safe = /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+  return `"${safe.replace(/"/g, '""')}"`;
+};
+
+export function Inventario({
+  productos,
+  proveedores,
+  canEdit,
+  canDelete,
+  onAddProducto,
+  onUpdateProducto,
   onDeleteProducto,
   onAdjustStock
 }: InventarioProps) {
@@ -42,10 +56,9 @@ export function Inventario({
   const [sortedOrder, setSortedOrder] = useState('normal');
   const [selectedCategory, setSelectedCategory] = useState('Todos');
 
-  // Static Categories from Page 12 list
-  const [categories, setCategories] = useState<string[]>([
-    'Todos', 'Aceites y fluidos', 'Eléctrico', 'Frenos', 'Llantas', 'Motor', 'Suspensión', 'Transmisión'
-  ]);
+  // Categorías base + las que ya usan los productos guardados + las nuevas de esta sesión.
+  const [customCategories, setCustomCategories] = useState<string[]>([]);
+  const categories = ['Todos', ...Array.from(new Set([...BASE_CATEGORIES, ...productos.map(p => p.clasificacion).filter(Boolean), ...customCategories])).sort((a, b) => a.localeCompare(b))];
 
   // Modals state
   const [isAddOpen, setIsAddOpen] = useState(false);
@@ -55,6 +68,7 @@ export function Inventario({
   const [selectedProd, setSelectedProd] = useState<Producto | null>(null);
   const [formError, setFormError] = useState('');
   const [importMessage, setImportMessage] = useState('');
+  const [isSaving, setIsSaving] = useState(false);
   const csvInputRef = useRef<HTMLInputElement>(null);
 
   // Form entries
@@ -65,7 +79,7 @@ export function Inventario({
     stock: 10,
     compra: 5.00,
     venta: 10.00,
-    proveedor: '',
+    proveedorId: '',
     clasificacion: 'Motor',
     stockMinimo: 5,
     stockMaximum: 999, // default
@@ -76,12 +90,10 @@ export function Inventario({
   const [stockAmount, setStockAmount] = useState<number>(1);
   const [stockObs, setStockObs] = useState<string>('');
 
-  // Handle category category builder
   const handleAddNewCategory = () => {
     const name = prompt('Ingrese el nombre de la nueva categoría para clasificar repuestos:');
-    if (name && name.trim()) {
-      setCategories(prev => [...prev, name.trim()]);
-    }
+    const clean = name?.trim().slice(0, 100);
+    if (clean) setCustomCategories(prev => [...prev, clean]);
   };
 
   // Filter lists
@@ -103,6 +115,8 @@ export function Inventario({
     return 0; // natural normal order
   });
 
+  const proveedorNombre = (id: string) => proveedores.find(p => p.id === id)?.nombre ?? '';
+
   // Handlers
   const handleOpenAdd = () => {
     setFormData({
@@ -112,8 +126,8 @@ export function Inventario({
       stock: 10,
       compra: 5.00,
       venta: 10.00,
-      proveedor: proveedores[0]?.nombre || 'Proveedor Alterno',
-      clasificacion: categories[1] || 'Motor',
+      proveedorId: proveedores[0]?.id || '',
+      clasificacion: 'Motor',
       stockMinimo: 5,
       stockMaximum: 999,
       descripcion: ''
@@ -131,7 +145,7 @@ export function Inventario({
       stock: p.stock,
       compra: p.compra,
       venta: p.venta,
-      proveedor: p.proveedor,
+      proveedorId: p.proveedorId,
       clasificacion: p.clasificacion,
       stockMinimo: p.stockMinimo,
       stockMaximum: p.stockMaximo || 999,
@@ -141,18 +155,16 @@ export function Inventario({
     setIsEditOpen(true);
   };
 
-  const nextSku = () => {
-    const highest = productos.reduce((max, product) => {
-      const match = product.sku.match(/(\d+)$/);
-      return match ? Math.max(max, Number(match[1])) : max;
-    }, 0);
-    return `SKU-${String(highest + 1).padStart(4, '0')}`;
-  };
+  const highestSkuNumber = () => productos.reduce((max, product) => {
+    const match = product.sku.match(/(\d+)$/);
+    return match ? Math.max(max, Number(match[1])) : max;
+  }, 0);
+
+  const nextSku = () => `SKU-${String(highestSkuNumber() + 1).padStart(4, '0')}`;
 
   const validateProduct = () => {
     const name = formData.nombre.trim();
     if (!name) return 'El nombre del producto es obligatorio.';
-    if (!formData.proveedor.trim()) return 'Seleccione un proveedor.';
     if (!formData.clasificacion.trim()) return 'Seleccione una clasificación.';
     if (!Number.isFinite(formData.compra) || formData.compra < 0) return 'El precio de compra debe ser válido y no negativo.';
     if (!Number.isFinite(formData.venta) || formData.venta < 0) return 'El precio de venta debe ser válido y no negativo.';
@@ -175,8 +187,24 @@ export function Inventario({
     setIsStockOutOpen(true);
   };
 
-  const handleAddSubmit = (e: React.FormEvent) => {
+  const buildProduct = (sku: string): Omit<Producto, 'id'> => ({
+    sku,
+    nombre: formData.nombre.trim(),
+    tipo: formData.tipo,
+    stock: formData.tipo === 'Producto' ? formData.stock : 0,
+    compra: formData.compra,
+    venta: formData.venta,
+    proveedorId: formData.proveedorId,
+    proveedor: proveedorNombre(formData.proveedorId),
+    clasificacion: formData.clasificacion,
+    stockMinimo: formData.tipo === 'Producto' ? formData.stockMinimo || 0 : 0,
+    stockMaximo: formData.tipo === 'Producto' ? formData.stockMaximum || 0 : 0,
+    descripcion: formData.descripcion
+  });
+
+  const handleAddSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSaving) return;
     const error = validateProduct();
     if (error) {
       setFormError(error);
@@ -184,39 +212,37 @@ export function Inventario({
     }
     const sku = formData.sku.trim() || nextSku();
     const duplicate = productos.find(product => product.sku.toLowerCase() === sku.toLowerCase() || (product.nombre.trim().toLowerCase() === formData.nombre.trim().toLowerCase() && product.tipo === formData.tipo));
+    setIsSaving(true);
     if (duplicate) {
-      if (formData.tipo === 'Producto' && formData.stock > 0) onAdjustStock(duplicate.id, formData.stock);
+      const merged = formData.tipo === 'Producto' && formData.stock > 0 ? await onAdjustStock(duplicate.id, formData.stock, 'Entrada por registro duplicado') : true;
+      setIsSaving(false);
+      if (!merged) return;
       setFormError(`El artículo ya existe (${duplicate.sku}). Se sumó su stock en lugar de duplicarlo.`);
       setTimeout(() => setIsAddOpen(false), 900);
       return;
     }
-    onAddProducto({ ...formData, sku, stockMaximo: formData.stockMaximum });
-    setIsAddOpen(false);
+    const ok = await onAddProducto(buildProduct(sku));
+    setIsSaving(false);
+    if (ok) setIsAddOpen(false);
   };
 
-  const handleEditSubmit = (e: React.FormEvent) => {
+  const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedProd) return;
+    if (!selectedProd || isSaving) return;
     const error = validateProduct();
     if (error || !formData.sku.trim()) {
       setFormError(error || 'El código SKU es obligatorio.');
       return;
     }
-    onUpdateProducto({
-      ...selectedProd,
-      sku: formData.sku,
-      nombre: formData.nombre,
-      tipo: formData.tipo,
-      stock: formData.stock,
-      compra: formData.compra,
-      venta: formData.venta,
-      proveedor: formData.proveedor,
-      clasificacion: formData.clasificacion,
-      stockMinimo: formData.stockMinimo,
-      stockMaximo: formData.stockMaximum,
-      descripcion: formData.descripcion
-    });
-    setIsEditOpen(false);
+    setIsSaving(true);
+    // El stock no se edita aquí: solo cambia con entradas/salidas registradas.
+    const ok = await onUpdateProducto({ ...selectedProd, ...buildProduct(formData.sku.trim()), stock: selectedProd.stock });
+    setIsSaving(false);
+    if (ok) setIsEditOpen(false);
+  };
+
+  const handleDelete = async (p: Producto) => {
+    if (window.confirm(`¿Seguro que desea retirar del catálogo: ${p.nombre}?`)) await onDeleteProducto(p.id);
   };
 
   const parseCsvLine = (line: string) => {
@@ -238,68 +264,77 @@ export function Inventario({
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
-    const lines = (await file.text()).split(/\r?\n/).filter(line => line.trim());
+    if (file.size > 2 * 1024 * 1024) { setImportMessage('El archivo supera 2 MB. Divídalo en partes más pequeñas.'); return; }
+    const lines = (await file.text()).replace(/^﻿/, '').split(/\r?\n/).filter(line => line.trim());
     if (lines.length < 2) { setImportMessage('El CSV debe tener encabezados y al menos un artículo.'); return; }
-    const headers = parseCsvLine(lines[0]).map(header => header.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim());
-    const valueOf = (row: string[], names: string[]) => row[headers.findIndex(header => names.includes(header))] || '';
+    if (lines.length > 2001) { setImportMessage('El CSV admite como máximo 2000 artículos por importación.'); return; }
+    const headers = parseCsvLine(lines[0]).map(header => header.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim());
+    const valueOf = (row: string[], names: string[]) => (row[headers.findIndex(header => names.includes(header))] || '').replace(/^'(?=[=+\-@])/, '');
     const pending = new Map<string, { product: Omit<Producto, 'id'>; stock: number }>();
-    let generatedSkuNumber = productos.reduce((max, product) => {
-      const match = product.sku.match(/(\d+)$/);
-      return match ? Math.max(max, Number(match[1])) : max;
-    }, 0);
+    let generatedSkuNumber = highestSkuNumber();
     let rejected = 0;
     lines.slice(1).forEach(line => {
       const row = parseCsvLine(line);
-      const nombre = valueOf(row, ['nombre', 'name', 'producto']).trim();
+      const nombre = valueOf(row, ['nombre', 'name', 'producto']).trim().slice(0, 150);
       if (!nombre) { rejected += 1; return; }
       const tipo = valueOf(row, ['tipo', 'type']).toLowerCase() === 'servicio' ? 'Servicio' : 'Producto';
       const stock = Number(valueOf(row, ['stock', 'cantidad', 'quantity']) || 0);
       const compra = Number(valueOf(row, ['compra', 'preciocompra', 'purchaseprice']) || 0);
       const venta = Number(valueOf(row, ['venta', 'precioventa', 'saleprice']) || 0);
-      const proveedor = valueOf(row, ['proveedor', 'supplier']).trim();
-      const clasificacion = valueOf(row, ['clasificacion', 'classification', 'categoria']).trim();
-      if (!Number.isFinite(stock) || stock < 0 || !Number.isFinite(compra) || compra < 0 || !Number.isFinite(venta) || venta < 0 || !proveedor || !clasificacion) { rejected += 1; return; }
-      const skuValue = valueOf(row, ['sku', 'codigo', 'codigo sku']).trim();
+      const proveedorTexto = valueOf(row, ['proveedor', 'supplier']).trim();
+      const clasificacion = valueOf(row, ['clasificacion', 'classification', 'categoria']).trim().slice(0, 100);
+      if (!Number.isFinite(stock) || stock < 0 || !Number.isFinite(compra) || compra < 0 || !Number.isFinite(venta) || venta < 0 || !clasificacion) { rejected += 1; return; }
+      const proveedor = proveedores.find(p => p.nombre.toLowerCase() === proveedorTexto.toLowerCase());
+      const skuValue = valueOf(row, ['sku', 'codigo', 'codigo sku']).trim().slice(0, 50);
       const sku = skuValue || `SKU-${String(++generatedSkuNumber).padStart(4, '0')}`;
       const key = `${sku.toLowerCase()}|${nombre.toLowerCase()}|${tipo}`;
       const existing = pending.get(key);
       if (existing) existing.stock += stock;
-      else pending.set(key, { stock, product: { sku, nombre, tipo, stock, compra, venta, proveedor, clasificacion, stockMinimo: Number(valueOf(row, ['stockminimo', 'minimo']) || 0), stockMaximo: Number(valueOf(row, ['stockmaximo', 'maximo']) || 999), descripcion: valueOf(row, ['descripcion', 'description']).trim() } });
+      else pending.set(key, { stock, product: { sku, nombre, tipo, stock, compra: Math.round(compra * 100) / 100, venta: Math.round(venta * 100) / 100, proveedorId: proveedor?.id ?? '', proveedor: proveedor?.nombre ?? '', clasificacion, stockMinimo: Number(valueOf(row, ['stockminimo', 'minimo']) || 0), stockMaximo: Number(valueOf(row, ['stockmaximo', 'maximo']) || 999), descripcion: valueOf(row, ['descripcion', 'description']).trim().slice(0, 2000) } });
     });
     let added = 0;
     let merged = 0;
     for (const { product, stock } of pending.values()) {
       const existing = productos.find(item => item.sku.toLowerCase() === product.sku.toLowerCase() || (item.nombre.trim().toLowerCase() === product.nombre.trim().toLowerCase() && item.tipo === product.tipo));
-      if (existing) { if (product.tipo === 'Producto' && stock > 0) { onAdjustStock(existing.id, stock); merged += 1; } }
-      else { await onAddProducto({ ...product, stock }); added += 1; }
+      if (existing) {
+        if (product.tipo === 'Producto' && stock > 0) {
+          if (await onAdjustStock(existing.id, stock, 'Importación CSV')) merged += 1; else rejected += 1;
+        }
+      } else if (await onAddProducto({ ...product, stock })) added += 1;
+      else rejected += 1;
     }
     setImportMessage(`Importación completa: ${added} nuevos, ${merged} acumulados y ${rejected} rechazados.`);
   };
 
   const handleExportCsv = () => {
     const columns = ['sku', 'nombre', 'tipo', 'stock', 'compra', 'venta', 'proveedor', 'clasificacion', 'stockMinimo', 'stockMaximo', 'descripcion'];
-    const escape = (value: unknown) => `"${String(value ?? '').replace(/"/g, '""')}"`;
-    const csv = [columns.join(','), ...productos.map(product => columns.map(column => escape(product[column as keyof Producto])).join(','))].join('\r\n');
-    const url = URL.createObjectURL(new Blob([`\uFEFF${csv}`], { type: 'text/csv;charset=utf-8;' }));
-    const link = document.createElement('a'); link.href = url; link.download = `inventario-${new Date().toISOString().slice(0, 10)}.csv`; link.click(); URL.revokeObjectURL(url);
+    const csv = [columns.join(','), ...productos.map(product => columns.map(column => escapeCsv(product[column as keyof Producto])).join(','))].join('\r\n');
+    const url = URL.createObjectURL(new Blob([`﻿${csv}`], { type: 'text/csv;charset=utf-8;' }));
+    const link = document.createElement('a'); link.href = url; link.download = `inventario-${todayLocal()}.csv`; link.click(); URL.revokeObjectURL(url);
   };
 
-  const handleStockAdjustIn = (e: React.FormEvent) => {
+  const handleStockAdjustIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedProd || stockAmount < 1) return;
-    onAdjustStock(selectedProd.id, stockAmount);
+    if (!selectedProd || !Number.isFinite(stockAmount) || stockAmount < 1 || isSaving) return;
+    setIsSaving(true);
+    const ok = await onAdjustStock(selectedProd.id, stockAmount, stockObs.trim() || 'Entrada de almacén');
+    setIsSaving(false);
+    if (!ok) return;
     setIsStockInOpen(false);
     alert(`Entrada de Stock registrada con éxito. Se añadieron +${stockAmount} unidades a ${selectedProd.nombre}.`);
   };
 
-  const handleStockAdjustOut = (e: React.FormEvent) => {
+  const handleStockAdjustOut = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedProd || stockAmount < 1) return;
+    if (!selectedProd || !Number.isFinite(stockAmount) || stockAmount < 1 || isSaving) return;
     if (stockAmount > selectedProd.stock) {
       alert('Error: No puede retirar más unidades de las registradas actualmente en almacén.');
       return;
     }
-    onAdjustStock(selectedProd.id, -stockAmount);
+    setIsSaving(true);
+    const ok = await onAdjustStock(selectedProd.id, -stockAmount, stockObs.trim() || 'Salida de almacén');
+    setIsSaving(false);
+    if (!ok) return;
     setIsStockOutOpen(false);
     alert(`Salida de Almacén registrada con éxito. Se dedujeron -${stockAmount} unidades a ${selectedProd.nombre}.`);
   };
@@ -307,10 +342,10 @@ export function Inventario({
   return (
     <div className="space-y-6 relative z-10 text-slate-100 animate-none">
 
-      {/* Unified Contiguous Card Container has NO outer vertical divisions/spacing tabs. 
+      {/* Unified Contiguous Card Container has NO outer vertical divisions/spacing tabs.
          It is continuous and wraps everything beautifully in a single dark slate backdrop pane. */}
       <div className="bg-slate-900/40 backdrop-blur-md rounded-3xl border border-slate-800 p-6 space-y-6 shadow-2xl">
-        
+
         {/* Row 1: Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-slate-800/80">
           <div>
@@ -325,6 +360,7 @@ export function Inventario({
 
           <div className="flex gap-2.5 flex-wrap">
             <button
+              hidden={!canEdit}
               onClick={() => csvInputRef.current?.click()}
               className="flex items-center gap-1.5 text-xs font-bold text-slate-350 bg-slate-850 hover:bg-slate-800 border border-slate-805 rounded-xl px-3.5 py-2.5 cursor-pointer transition-all"
             >
@@ -332,7 +368,7 @@ export function Inventario({
               <span>Importar CSV</span>
             </button>
             <input ref={csvInputRef} type="file" accept=".csv,text/csv" onChange={handleImportCsv} className="hidden" />
-            
+
             <button
               onClick={handleExportCsv}
               className="flex items-center gap-1.5 text-xs font-bold text-slate-350 bg-slate-850 hover:bg-slate-800 border border-slate-805 rounded-xl px-3.5 py-2.5 cursor-pointer transition-all"
@@ -343,6 +379,7 @@ export function Inventario({
 
             <button
               id="btn-open-add-product"
+              hidden={!canEdit}
               onClick={handleOpenAdd}
               className="flex items-center gap-1.5 text-xs font-black text-white bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:brightness-105 px-4.5 py-2.5 rounded-xl shadow-lg shadow-violet-500/10 cursor-pointer transition-all animate-none"
             >
@@ -367,8 +404,8 @@ export function Inventario({
               key={cat}
               onClick={() => setSelectedCategory(cat)}
               className={`px-3.5 py-1.5 text-xs font-bold rounded-full border transition-all cursor-pointer ${
-                selectedCategory === cat 
-                  ? 'bg-violet-600 text-white border-violet-500 shadow-sm shadow-violet-500/20' 
+                selectedCategory === cat
+                  ? 'bg-violet-600 text-white border-violet-500 shadow-sm shadow-violet-500/20'
                   : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:bg-slate-850 hover:text-white'
               }`}
             >
@@ -478,6 +515,7 @@ export function Inventario({
 
                   <div className="flex items-center justify-end gap-1.5 pt-1">
                     <button
+                      hidden={!canEdit}
                       onClick={() => handleOpenEdit(p)}
                       className="p-2 text-violet-600 hover:text-white bg-slate-950/40 hover:bg-violet-600 border border-slate-800 rounded-xl transition-all cursor-pointer"
                       title="Editar Ficha"
@@ -485,7 +523,7 @@ export function Inventario({
                       <Edit3 className="w-3.5 h-3.5" />
                     </button>
 
-                    {p.tipo === 'Producto' && (
+                    {canEdit && p.tipo === 'Producto' && (
                       <>
                         <button
                           onClick={() => handleOpenStockIn(p)}
@@ -505,12 +543,9 @@ export function Inventario({
                     )}
 
                     <button
-                      onClick={() => {
-                        if (window.confirm(`¿Seguro que desea retirar del catálogo: ${p.nombre}?`)) {
-                          onDeleteProducto(p.id);
-                        }
-                      }}
-                      className="p-2 text-red-650 hover:bg-red-600 hover:text-white border border-red-150/55 rounded-xl transition-all cursor-pointer"
+                      hidden={!canDelete}
+                      onClick={() => void handleDelete(p)}
+                      className="p-2 text-red-600 hover:bg-red-600 hover:text-white border border-red-150/55 rounded-xl transition-all cursor-pointer"
                       title="Eliminar"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -589,9 +624,10 @@ export function Inventario({
                       </td>
                       <td className="py-4 px-5 text-right">
                         <div className="flex items-center justify-end gap-1.5">
-                          
+
                           {/* Edit */}
                           <button
+                            hidden={!canEdit}
                             onClick={() => handleOpenEdit(p)}
                             className="p-2 text-violet-600 hover:text-white bg-slate-950/40 hover:bg-violet-600 border border-slate-800 rounded-xl transition-all cursor-pointer"
                             title="Editar Ficha"
@@ -600,7 +636,7 @@ export function Inventario({
                           </button>
 
                           {/* Adjust Stock in (Only products) */}
-                          {p.tipo === 'Producto' && (
+                          {canEdit && p.tipo === 'Producto' && (
                             <>
                               <button
                                 onClick={() => handleOpenStockIn(p)}
@@ -620,12 +656,9 @@ export function Inventario({
                           )}
 
                           <button
-                            onClick={() => {
-                              if (window.confirm(`¿Seguro que desea retirar del catálogo: ${p.nombre}?`)) {
-                                onDeleteProducto(p.id);
-                              }
-                            }}
-                            className="p-2 text-red-650 hover:bg-red-50 hover:text-red-600 border border-red-150/55 rounded-xl transition-all cursor-pointer"
+                            hidden={!canDelete}
+                            onClick={() => void handleDelete(p)}
+                            className="p-2 text-red-600 hover:bg-red-50 hover:text-red-600 border border-red-150/55 rounded-xl transition-all cursor-pointer"
                             title="Eliminar"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -648,7 +681,7 @@ export function Inventario({
       {isAddOpen && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-slate-900 rounded-3xl border border-slate-800 shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-200 text-slate-200">
-            
+
             <div className="bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white p-5 flex justify-between items-center">
               <div>
                 <h3 className="font-display font-medium text-base flex items-center gap-2">
@@ -680,14 +713,14 @@ export function Inventario({
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">Proveedor ("Toma previos", Page 13)</label>
                   <select
-                    value={formData.proveedor}
-                    onChange={(e) => setFormData(prev => ({ ...prev, proveedor: e.target.value }))}
+                    value={formData.proveedorId}
+                    onChange={(e) => setFormData(prev => ({ ...prev, proveedorId: e.target.value }))}
                     className="w-full text-xs bg-slate-950 border border-slate-800 rounded-xl p-2.5 outline-none font-semibold text-white [&>option]:bg-slate-950"
                   >
+                    <option value="">Sin proveedor</option>
                     {proveedores.map(prov => (
-                      <option key={prov.id} value={prov.nombre}>{prov.nombre}</option>
+                      <option key={prov.id} value={prov.id}>{prov.nombre}</option>
                     ))}
-                    <option value="Procompra SV">Procompra SV</option>
                   </select>
                 </div>
                 <div>
@@ -747,7 +780,7 @@ export function Inventario({
                     type="number"
                     disabled={formData.tipo === 'Servicio'}
                     value={formData.stock}
-                    onChange={(e) => setFormData(prev => ({ ...prev, stock: parseInt(e.target.value) }))}
+                    onChange={(e) => setFormData(prev => ({ ...prev, stock: parseInt(e.target.value) || 0 }))}
                     className="w-full text-xs bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 outline-none font-bold disabled:opacity-40"
                   />
                 </div>
@@ -757,7 +790,7 @@ export function Inventario({
                     type="number"
                     disabled={formData.tipo === 'Servicio'}
                     value={formData.stockMinimo}
-                    onChange={(e) => setFormData(prev => ({ ...prev, stockMinimo: parseInt(e.target.value) }))}
+                    onChange={(e) => setFormData(prev => ({ ...prev, stockMinimo: parseInt(e.target.value) || 0 }))}
                     className="w-full text-xs bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 outline-none font-bold disabled:opacity-40"
                   />
                 </div>
@@ -801,7 +834,7 @@ export function Inventario({
       {isEditOpen && selectedProd && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-slate-900 rounded-3xl border border-slate-800 shadow-2xl w-full max-w-lg overflow-hidden animate-in fade-in zoom-in-95 duration-200 text-slate-200">
-            
+
             <div className="bg-slate-950 text-white p-5 flex justify-between items-center border-b border-slate-800">
               <div>
                 <h3 className="font-display font-medium text-base flex items-center gap-2">
@@ -816,7 +849,7 @@ export function Inventario({
 
             <form onSubmit={handleEditSubmit} className="p-6 space-y-4 max-h-[75vh] overflow-y-auto">
               {formError && <div className="rounded-xl border border-red-300 bg-red-50 px-3 py-2 text-xs font-semibold text-red-700" role="alert">{formError}</div>}
-              
+
               <div className="grid grid-cols-3 gap-2">
                 <div className="col-span-2">
                   <label className="block text-xs font-semibold text-slate-300 mb-1">Nombre *</label>
@@ -844,12 +877,13 @@ export function Inventario({
                 <div>
                   <label className="block text-xs font-semibold text-slate-300 mb-1">Proveedor</label>
                   <select
-                    value={formData.proveedor}
-                    onChange={(e) => setFormData(prev => ({ ...prev, proveedor: e.target.value }))}
+                    value={formData.proveedorId}
+                    onChange={(e) => setFormData(prev => ({ ...prev, proveedorId: e.target.value }))}
                     className="w-full text-xs bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 outline-none font-semibold [&>option]:bg-slate-950"
                   >
+                    <option value="">Sin proveedor</option>
                     {proveedores.map(p => (
-                      <option key={p.id} value={p.nombre}>{p.nombre}</option>
+                      <option key={p.id} value={p.id}>{p.nombre}</option>
                     ))}
                   </select>
                 </div>
@@ -909,7 +943,7 @@ export function Inventario({
                   <input
                     type="number"
                     value={formData.stockMinimo}
-                    onChange={(e) => setFormData(prev => ({ ...prev, stockMinimo: parseInt(e.target.value) }))}
+                    onChange={(e) => setFormData(prev => ({ ...prev, stockMinimo: parseInt(e.target.value) || 0 }))}
                     className="w-full text-xs bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 outline-none"
                   />
                 </div>
@@ -952,13 +986,13 @@ export function Inventario({
       {isStockInOpen && selectedProd && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-slate-900 rounded-3xl border border-slate-800 shadow-2xl w-full max-w-sm overflow-hidden animate-in fade-in duration-200 text-slate-200">
-            
+
             <div className="bg-gradient-to-r from-emerald-600 to-teal-600 text-white p-4.5 flex justify-between items-center">
               <span className="font-display font-bold text-sm">Entrada de stock - {selectedProd.nombre}</span>
               <button onClick={() => setIsStockInOpen(false)} className="text-white hover:opacity-80 cursor-pointer">✕</button>
             </div>
 
-            <form onSubmit={handleStockAdjustIn} className="p-5 space-y-4">
+            <form onSubmit={(e) => void handleStockAdjustIn(e)} className="p-5 space-y-4">
               <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-850 text-xs text-slate-300 space-y-1">
                 <p className="font-semibold text-slate-400">Stock actual: <span className="text-white font-mono">{selectedProd.stock}</span> uds.</p>
                 <p className="font-semibold text-slate-400">SKU: <span className="text-white font-mono">{selectedProd.sku}</span></p>
@@ -1013,13 +1047,13 @@ export function Inventario({
       {isStockOutOpen && selectedProd && (
         <div className="fixed inset-0 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 z-50">
           <div className="bg-slate-900 rounded-3xl border border-slate-800 shadow-2xl w-full max-w-sm overflow-hidden animate-in fade-in duration-200 text-slate-200">
-            
+
             <div className="bg-red-600 text-white p-4.5 flex justify-between items-center">
               <span className="font-display font-bold text-sm">Salida de stock - {selectedProd.nombre}</span>
               <button onClick={() => setIsStockOutOpen(false)} className="text-white hover:opacity-80 cursor-pointer">✕</button>
             </div>
 
-            <form onSubmit={handleStockAdjustOut} className="p-5 space-y-4">
+            <form onSubmit={(e) => void handleStockAdjustOut(e)} className="p-5 space-y-4">
               <div className="bg-red-950/20 text-red-400 p-3.5 rounded-xl border border-red-900/40 text-xs font-semibold space-y-1">
                 <p>Stock actual disponible: {selectedProd.stock} uds.</p>
                 <p className="mt-0.5 text-[10px] opacity-90">No retire más unidades que el stock disponible.</p>
@@ -1059,7 +1093,7 @@ export function Inventario({
                 </button>
                 <button
                   type="submit"
-                  className="bg-red-650 hover:bg-red-500 text-white text-xs font-black px-4 py-2.5 rounded-xl shadow-md cursor-pointer transition-all uppercase tracking-wider bg-red-600"
+                  className="hover:bg-red-500 text-white text-xs font-black px-4 py-2.5 rounded-xl shadow-md cursor-pointer transition-all uppercase tracking-wider bg-red-600"
                 >
                   Registrar Salida
                 </button>

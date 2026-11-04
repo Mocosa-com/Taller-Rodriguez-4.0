@@ -4,14 +4,16 @@ import { ArrowUpRight, CheckCircle2, CircleAlert, Gauge } from 'lucide-react';
 
 interface MenuDashboardProps {
   onSetView: (view: ActiveView) => void;
+  canView: (view: ActiveView) => boolean;
   activeVehiculosCount: number;
   lowStockCount: number;
   activeTurnoState: boolean;
 }
 
 export function MenuDashboard({ 
-  onSetView, 
-  activeVehiculosCount, 
+  onSetView,
+  canView,
+  activeVehiculosCount,
   lowStockCount,
   activeTurnoState
 }: MenuDashboardProps) {
@@ -83,7 +85,7 @@ export function MenuDashboard({
       description: 'Rol y Configuración',
       img: '/assets/sidebar/perfil.png',
     }
-  ];
+  ].filter((card) => canView(card.id));
 
   return (
     <div className="mx-auto w-full min-w-0 max-w-6xl space-y-7 px-1 py-4 animate-in fade-in duration-300 md:px-6 md:py-8">
@@ -126,7 +128,7 @@ export function MenuDashboard({
           <p className="text-[10px] font-bold uppercase tracking-[0.2em] text-violet-500">Accesos rápidos</p>
           <h2 className="mt-1 font-display text-xl font-bold text-slate-100">¿Qué necesitas gestionar?</h2>
         </div>
-        <span className="hidden text-xs font-medium text-slate-500 sm:block">10 módulos disponibles</span>
+        <span className="hidden text-xs font-medium text-slate-500 sm:block">{menuCards.length} módulos disponibles</span>
       </div>
 
       <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(150px,1fr))] gap-3 sm:grid-cols-[repeat(auto-fit,minmax(175px,1fr))]">

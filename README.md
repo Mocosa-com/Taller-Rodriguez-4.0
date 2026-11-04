@@ -1,32 +1,62 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# Taller Rodríguez
 
-# Run and deploy your AI Studio app
+Sistema de gestión para taller mecánico: vehículos y órdenes de trabajo, clientes, inventario, proveedores, ofertas, facturación con IVA, caja por turnos, empleados, nómina y vacaciones.
 
-This contains everything you need to run your app locally.
+- **Frontend**: React 19 + Vite + Tailwind (esta carpeta).
+- **Backend**: NestJS + Fastify + Prisma + PostgreSQL (`backend/`).
+- **Producción**: Docker Compose con Caddy (HTTPS automático). Ver [DEPLOY.md](DEPLOY.md).
 
-View your app in AI Studio: https://ai.studio/apps/699c90bc-9406-4d02-9099-0b7e1c41fa41
+## Desarrollo local
 
-## Run Locally
+Requisitos: Node.js 22+ y Docker Desktop.
 
-**Prerequisites:**  Node.js
+```bash
+# 1. Base de datos y API
+cd backend
+cp .env.example .env
+npm install
+docker compose up -d          # PostgreSQL en 127.0.0.1:5433
+npx prisma migrate deploy
+npm run prisma:seed           # usuario de prueba 00000000-0 / TallerLocal2026!
+npm run start:dev             # API en http://localhost:3001/api/v1 (Swagger en /docs)
 
+# 2. Frontend (otra terminal, en la raíz)
+npm install
+npm run dev                   # http://localhost:3000 (redirige /api al backend)
+```
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+Comandos de calidad:
 
-## Arquitectura MVC
+```bash
+npm run lint                  # frontend: TypeScript
+npm run build                 # frontend: build de producción
+cd backend && npm run lint && npm test && npm run build
+node test/api-smoke.mjs       # pruebas E2E contra la API local (requiere el seed)
+```
 
-El frontend sigue una separación MVC adaptada a React:
+## Seguridad y reglas de negocio
 
-- `src/models/`: tipos, datos iniciales y reglas de negocio puras, como la autenticación.
-- `src/controllers/`: hooks que coordinan estado, eventos y persistencia entre el modelo y las vistas.
-- `src/views/`: punto de entrada único para las pantallas visibles de la aplicación.
-- `src/components/`: implementación visual de cada pantalla y sus componentes reutilizables.
-- `src/App.tsx`: composición principal y coordinación de los módulos del taller.
+- Toda la información vive en PostgreSQL; el navegador no guarda datos del negocio ni tokens.
+- Sesión: token de acceso de 15 min en memoria + cookie `HttpOnly`/`SameSite=Strict` de renovación (rotativa, revocable).
+- Contraseñas con Argon2id; bloqueo de 15 min tras 5 intentos fallidos y límite de intentos por IP.
+- Precios, descuentos, IVA, stock y caja se calculan **solo en el servidor**, en una transacción.
+- Permisos por rol validados en el backend en cada petición:
 
-Para añadir un módulo nuevo, coloca la regla de negocio en `models`, el estado y las acciones en `controllers`, y la interfaz en `components`; después expórtala desde `views/index.ts`.
+| Acción | Súper Usuario | Administrador | Recepcionista | Mecánico |
+|---|:-:|:-:|:-:|:-:|
+| Ver clientes, vehículos, inventario, proveedores, ofertas | ✔ | ✔ | ✔ | ✔ |
+| Estado, diagnóstico y trabajos de vehículos | ✔ | ✔ | ✔ | ✔ |
+| Crear/editar clientes, vehículos, productos, proveedores, ajustes de stock | ✔ | ✔ | ✔ | |
+| Caja, facturación y reportes de ventas | ✔ | ✔ | ✔ | |
+| Anular facturas, eliminar registros, ofertas | ✔ | ✔ | | |
+| Empleados, nómina, vacaciones, reportes de personal | ✔ | ✔ | | |
+| Asignar cargos Administrador/Súper Usuario, cambiar contraseñas ajenas | ✔ | | | |
+
+## Arquitectura del frontend
+
+- `src/api.ts`: cliente HTTP, sesión y mapeo entre la API y los modelos de la interfaz.
+- `src/controllers/`: hooks de estado (sesión, catálogo de marcas).
+- `src/models/`: reglas puras (validación de marcas).
+- `src/utils/`: permisos, fechas, vista previa de totales y PDF de factura.
+- `src/components/` y `src/views/`: pantallas.
+- `src/App.tsx`: carga de datos y acciones contra la API.

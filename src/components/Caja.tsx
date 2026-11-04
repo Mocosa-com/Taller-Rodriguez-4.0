@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { TurnoCaja, Factura, Usuario } from '../types';
 import { downloadInvoicePdf } from '../utils/invoicePdf';
+import { isManagement } from '../utils/permissions';
 import { 
   Wallet, 
   Clock, 
@@ -27,10 +28,9 @@ interface CajaProps {
   currentUser: Usuario;
   historialTurnos: TurnoCaja[];
   onSetView: (v: any) => void;
-  onAbrirCaja: (montoBase: number) => void;
-  onCerrarCaja: () => void;
-  onAnularFactura: (id: string) => void;
-  onActualizarEfectivoActual: (monto: number) => void;
+  onAbrirCaja: (montoBase: number) => Promise<boolean>;
+  onCerrarCaja: (efectivoContado: number, notas?: string) => Promise<TurnoCaja | undefined>;
+  onAnularFactura: (id: string, motivo: string) => Promise<boolean>;
 }
 
 export function Caja({ 
@@ -41,13 +41,17 @@ export function Caja({
   onSetView,
   onAbrirCaja,
   onCerrarCaja,
-  onAnularFactura,
-  onActualizarEfectivoActual
+  onAnularFactura
 }: CajaProps) {
+  const canAnnul = isManagement(currentUser);
+  const [isBusy, setIsBusy] = useState(false);
 
   // Views states
   const [cajaSubView, setCajaSubView] = useState<'panel' | 'turnos' | 'facturas'>('panel');
-  const [openingBase, setOpeningBase] = useState<number>(100);
+  // Sin valor sugerido: el cajero debe declarar el efectivo real con el que abre.
+  const [openingInput, setOpeningInput] = useState('');
+  const openingBase = openingInput.trim() === '' ? NaN : Number(openingInput);
+  const openingValid = Number.isFinite(openingBase) && openingBase > 0;
   const [updateCashInput, setUpdateCashInput] = useState<string>('');
   const [invoiceSearchQuery, setInvoiceSearchQuery] = useState('');
   
@@ -58,55 +62,52 @@ export function Caja({
   // PDF Preview State
   const [showPdfInvoice, setShowPdfInvoice] = useState<Factura | null>(null);
 
-  // Filter current shift stats
-  const activeShiftInvoices = facturas.filter(f => {
-    if (!activeTurno) return false;
-    // Basic filter of facts issued after start
-    return f.fecha === activeTurno.fecha && f.estado === 'Activa';
-  });
+  // Facturas del turno activo (relación real factura → turno, no por fecha).
+  const activeShiftInvoices = facturas.filter(f => activeTurno && f.turnoId === activeTurno.id && f.estado === 'Activa');
 
-  const activeShiftRevenue = activeShiftInvoices.reduce((acc, f) => acc + f.total, 0);
+  // Ventas del turno según el servidor (ya descuenta las anulaciones).
+  const activeShiftRevenue = activeTurno ? activeTurno.ventasTurno : 0;
 
-  // Handler Opening box
-  const handleOpenBox = (e: React.FormEvent) => {
+  const handleOpenBox = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (openingBase <= 0) {
-      alert('La base inicial debe ser mayor a 0 para abrir caja.');
+    if (isBusy) return;
+    if (!openingValid) {
+      alert('Ingrese el monto base inicial (mayor a /usr/bin/bash.00) para abrir caja.');
       return;
     }
-    onAbrirCaja(openingBase);
+    setIsBusy(true);
+    await onAbrirCaja(Math.round(openingBase * 100) / 100);
+    setIsBusy(false);
   };
 
-  // Handler Closing box
-  const handleCloseBox = () => {
-    if (!activeTurno) return;
-    
-    // Save info for the shift review
-    const summary: TurnoCaja = {
-      ...activeTurno,
-      ventasTurno: activeShiftRevenue,
-      facturasEmitidasCount: activeShiftInvoices.length,
-      efectivo: activeTurno.base + activeShiftRevenue,
-      cierre: activeTurno.base + activeShiftRevenue,
-      horaCierre: new Date().toLocaleTimeString('es-SV', { hour: '2-digit', minute: '2-digit' }),
-      estado: 'Cerrada'
-    };
-
-    setUltimoTurnoCerrado(summary);
-    setShowResumenModal(true);
-    onCerrarCaja();
-  };
-
-  // Refresh cash register balance helper
-  const handleUpdateCashRegister = () => {
-    const val = parseFloat(updateCashInput);
-    if (isNaN(val) || val < 0) {
-      alert('Por favor ingrese un monto válido en efectivo.');
+  // Cierre: se registra el efectivo contado físicamente y el servidor calcula la diferencia.
+  const handleCloseBox = async () => {
+    if (!activeTurno || isBusy) return;
+    const contado = updateCashInput.trim() === '' ? NaN : parseFloat(updateCashInput);
+    if (!Number.isFinite(contado) || contado < 0) {
+      alert('Ingrese el efectivo contado en caja antes de cerrar el turno.');
       return;
     }
-    onActualizarEfectivoActual(val);
-    setUpdateCashInput('');
-    alert('Efectivo manual de caja ajustado con éxito.');
+    const diferencia = contado - activeTurno.efectivo;
+    if (!window.confirm(`¿Cerrar el turno #${activeTurno.turnoNumero}?\nEsperado: $${activeTurno.efectivo.toFixed(2)}\nContado: $${contado.toFixed(2)}\nDiferencia: ${diferencia >= 0 ? '+' : ''}$${diferencia.toFixed(2)}`)) return;
+    setIsBusy(true);
+    const closed = await onCerrarCaja(Math.round(contado * 100) / 100);
+    setIsBusy(false);
+    if (closed) {
+      setUpdateCashInput('');
+      setUltimoTurnoCerrado(closed);
+      setShowResumenModal(true);
+    }
+  };
+
+  const handleAnnul = async (fact: Factura) => {
+    const motivo = window.prompt(`Motivo de anulación de la factura ${fact.codigo} (obligatorio):`);
+    if (motivo === null) return;
+    if (motivo.trim().length < 3) {
+      alert('Debe indicar un motivo de al menos 3 caracteres.');
+      return;
+    }
+    if (await onAnularFactura(fact.id, motivo.trim())) alert(`Factura ${fact.codigo} anulada. El inventario fue restituido.`);
   };
 
   // PDF preview trigger
@@ -116,7 +117,7 @@ export function Caja({
 
   const handleDownloadPdf = async (fact: Factura) => {
     try {
-      await downloadInvoicePdf(fact, currentUser.nombre);
+      await downloadInvoicePdf(fact, fact.emitidaPor || currentUser.nombre);
       setShowPdfInvoice(null);
     } catch (error) {
       console.error(`No se pudo generar el PDF de la factura ${fact.codigo}.`, error);
@@ -213,27 +214,27 @@ export function Caja({
 
                     {/* Live actual balance updater inputs (Page 9 details) */}
                     <div className="bg-orange-500/10 p-4 rounded-xl border border-orange-500/20 space-y-3">
-                      <label className="block text-xs font-semibold text-slate-300">
-                        Efectivo actual reportado en caja física:
+                      <label htmlFor="cash-counted" className="block text-xs font-semibold text-slate-300">
+                        Efectivo contado en caja física (para el cierre):
                       </label>
-                      <div className="flex gap-2">
-                        <div className="relative flex-1">
-                          <span className="absolute top-1/2 left-3 -translate-y-1/2 text-slate-400 font-semibold text-xs">$</span>
-                          <input
-                            type="number"
-                            value={updateCashInput}
-                            onChange={(e) => setUpdateCashInput(e.target.value)}
-                            placeholder={`Actual: $${activeTurno.efectivo.toFixed(2)}`}
-                            className="bg-slate-950 border border-slate-850 rounded-xl py-2 pl-6 pr-3 w-full text-xs outline-none text-white font-bold font-mono"
-                          />
-                        </div>
-                        <button
-                          onClick={handleUpdateCashRegister}
-                          className="bg-slate-800 hover:bg-slate-700 text-white rounded-xl text-xs font-semibold px-4 py-2 transition-all cursor-pointer"
-                        >
-                          Actualizar
-                        </button>
+                      <div className="relative">
+                        <span className="absolute top-1/2 left-3 -translate-y-1/2 text-slate-400 font-semibold text-xs">$</span>
+                        <input
+                          id="cash-counted"
+                          type="number"
+                          min={0}
+                          step="0.01"
+                          value={updateCashInput}
+                          onChange={(e) => setUpdateCashInput(e.target.value)}
+                          placeholder={`Esperado según sistema: $${activeTurno.efectivo.toFixed(2)}`}
+                          className="bg-slate-950 border border-slate-850 rounded-xl py-2 pl-6 pr-3 w-full text-xs outline-none text-white font-bold font-mono"
+                        />
                       </div>
+                      {updateCashInput.trim() !== '' && Number.isFinite(parseFloat(updateCashInput)) && (
+                        <p className={`text-[11px] font-bold font-mono ${parseFloat(updateCashInput) - activeTurno.efectivo === 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
+                          Diferencia: {(parseFloat(updateCashInput) - activeTurno.efectivo).toFixed(2)}
+                        </p>
+                      )}
                     </div>
                   </div>
                 ) : (
@@ -260,9 +261,12 @@ export function Caja({
                           <input
                             type="number"
                             required
-                            min={1}
-                            value={openingBase}
-                            onChange={(e) => setOpeningBase(parseFloat(e.target.value))}
+                            min="0.01"
+                            step="0.01"
+                            inputMode="decimal"
+                            placeholder="Ingrese el monto, ej. 50.00"
+                            value={openingInput}
+                            onChange={(e) => setOpeningInput(e.target.value)}
                             className="bg-slate-900 border border-slate-800 text-white rounded-xl py-2.5 pl-7 pr-4 w-full text-xs font-bold font-mono outline-none focus:border-orange-500"
                           />
                         </div>
@@ -270,7 +274,9 @@ export function Caja({
 
                       <button
                         type="submit"
-                        className="w-full text-center py-2.5 text-xs font-black text-white bg-gradient-to-r from-orange-500 to-red-500 hover:brightness-105 rounded-xl shadow-md cursor-pointer uppercase tracking-wider"
+                        disabled={isBusy || !openingValid}
+                        title={openingValid ? undefined : 'Ingrese el monto base inicial para habilitar la apertura'}
+                        className="w-full text-center py-2.5 disabled:opacity-50 disabled:cursor-not-allowed text-xs font-black text-white bg-gradient-to-r from-orange-500 to-red-500 hover:brightness-105 rounded-xl shadow-md cursor-pointer uppercase tracking-wider"
                       >
                         Abrir caja registradora
                       </button>
@@ -283,7 +289,8 @@ export function Caja({
               {activeTurno && (
                 <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-4 border-t border-slate-850">
                   <button
-                    onClick={handleCloseBox}
+                    onClick={() => void handleCloseBox()}
+                    disabled={isBusy}
                     className="flex flex-col items-center justify-center gap-1.5 bg-red-50 hover:bg-red-600 hover:text-white text-red-600 transition-all p-3 rounded-xl border border-red-200 cursor-pointer"
                   >
                     <Lock className="w-5 h-5" />
@@ -328,7 +335,7 @@ export function Caja({
                     <span className="text-xs font-mono font-bold text-slate-200">${activeTurno.base.toFixed(2)}</span>
                   </div>
                   <div className="flex justify-between items-center py-2.5 border-b border-slate-800">
-                    <span className="text-xs font-medium text-slate-400">Facturas emitidas hoy:</span>
+                    <span className="text-xs font-medium text-slate-400">Facturas del turno:</span>
                     <span className="text-xs font-mono font-bold text-blue-400">{activeShiftInvoices.length} uds.</span>
                   </div>
                   <div className="flex justify-between items-center py-2.5 border-b border-slate-800">
@@ -337,9 +344,9 @@ export function Caja({
                   </div>
 
                   <div className="bg-slate-950 border border-slate-850 p-4 rounded-xl text-center">
-                    <span className="text-[10px] text-slate-500 font-bold uppercase tracking-widest block">TOTAL REPORTADO EN CAJA</span>
+                    <span className="text-[10px] text-slate-500 font-bold uppercase tracking-widest block">EFECTIVO ESPERADO EN CAJA</span>
                     <span className="text-2xl font-mono font-black text-emerald-400 block mt-1">
-                      ${(activeTurno.base + activeShiftRevenue).toFixed(2)}
+                      ${activeTurno.efectivo.toFixed(2)}
                     </span>
                   </div>
                 </div>
@@ -500,18 +507,15 @@ export function Caja({
                         </button>
 
                         {/* Page 11: "En vez de editar cancelar" */}
-                        {f.estado === 'Activa' ? (
+                        {f.estado === 'Activa' ? (canAnnul && (
                           <button
-                            onClick={() => {
-                              const alertConf = window.confirm(`¿Seguro que desea ANULAR la factura ${f.codigo}? Esta acción cancelará la transacción.`);
-                              if (alertConf) onAnularFactura(f.id);
-                            }}
+                            onClick={() => void handleAnnul(f)}
                             className="flex items-center gap-1 px-2.5 py-1 text-[10px] font-extrabold text-orange-400 bg-slate-950 border border-slate-850 hover:bg-slate-850 rounded transition-all cursor-pointer"
                           >
                             <X className="w-3 h-3 text-orange-400" />
                             <span>Anular / Cancelar</span>
                           </button>
-                        ) : (
+                        )) : (
                           <span className="text-[10px] bg-slate-950 border border-slate-850 text-slate-500 px-2.5 py-0.5 rounded font-bold font-mono">
                             ANULADA
                           </span>
@@ -548,7 +552,7 @@ export function Caja({
             
             <div className="p-6 text-center space-y-4">
               
-              <div className="w-16 h-16 bg-emerald-550/10 text-emerald-400 rounded-full flex items-center justify-center mx-auto shadow-md">
+              <div className="w-16 h-16 bg-emerald-500/10 text-emerald-400 rounded-full flex items-center justify-center mx-auto shadow-md">
                 <CheckCircle2 className="w-10 h-10" />
               </div>
 
@@ -576,10 +580,20 @@ export function Caja({
                 </div>
 
                 <div className="bg-emerald-500/10 border border-emerald-500/15 p-3.5 rounded-xl flex justify-between items-center mt-3">
-                  <span className="font-bold text-emerald-400 uppercase tracking-wider text-[10px]">TOTAL EN CAJA</span>
+                  <span className="font-bold text-emerald-400 uppercase tracking-wider text-[10px]">ESPERADO EN CAJA</span>
                   <span className="text-lg font-mono font-black text-emerald-400">${ultimoTurnoCerrado.efectivo.toFixed(2)}</span>
                 </div>
-                
+                <div className="flex justify-between items-center text-slate-400">
+                  <span>Efectivo contado</span>
+                  <span className="font-mono text-slate-200">${(ultimoTurnoCerrado.cierre ?? 0).toFixed(2)}</span>
+                </div>
+                <div className="flex justify-between items-center text-slate-400">
+                  <span>Diferencia</span>
+                  <span className={`font-mono font-bold ${(ultimoTurnoCerrado.cierre ?? 0) - ultimoTurnoCerrado.efectivo === 0 ? 'text-emerald-400' : 'text-amber-400'}`}>
+                    ${((ultimoTurnoCerrado.cierre ?? 0) - ultimoTurnoCerrado.efectivo).toFixed(2)}
+                  </span>
+                </div>
+
                 <p className="text-[10px] text-center text-slate-500 font-mono bg-slate-950 py-1.5 rounded mt-2">
                   Base ${ultimoTurnoCerrado.base.toFixed(2)} + Ventas ${ultimoTurnoCerrado.ventasTurno.toFixed(2)} = ${ultimoTurnoCerrado.efectivo.toFixed(2)}
                 </p>
@@ -587,7 +601,7 @@ export function Caja({
 
               <button
                 onClick={() => setShowResumenModal(false)}
-                className="w-full bg-emerald-555 hover:bg-emerald-600 text-white rounded-xl py-3 font-bold text-xs select-none transition-all cursor-pointer shadow-md"
+                className="w-full bg-emerald-600 hover:bg-emerald-600 text-white rounded-xl py-3 font-bold text-xs select-none transition-all cursor-pointer shadow-md"
               >
                 Entendido
               </button>
@@ -627,12 +641,12 @@ export function Caja({
 
               {/* Meta */}
               <div className="space-y-1 text-slate-300">
-                <p><span className="font-bold text-slate-500">FECHA:</span> {showPdfInvoice.fecha} • {new Date().toLocaleTimeString()}</p>
+                <p><span className="font-bold text-slate-500">FECHA:</span> {showPdfInvoice.fecha}</p>
                 <p><span className="font-bold text-slate-500">CLIENTE:</span> {showPdfInvoice.clienteNombre}</p>
                 {showPdfInvoice.vehiculoPlaca && (
                   <p><span className="font-bold text-slate-500">VEHÍCULO:</span> Placa [{showPdfInvoice.vehiculoPlaca}]</p>
                 )}
-                <p><span className="font-bold text-slate-500">CAJERO:</span> {currentUser.nombre}</p>
+                <p><span className="font-bold text-slate-500">CAJERO:</span> {showPdfInvoice.emitidaPor || currentUser.nombre}</p>
               </div>
 
               {/* Items Table */}
@@ -653,8 +667,9 @@ export function Caja({
 
               {/* Total calculations */}
               <div className="space-y-1 text-right text-slate-300 border-dashed border-slate-800">
-                <p>SUBTOTAL: ${(showPdfInvoice.total / 1.13).toFixed(2)}</p>
-                <p>IVA (13%): ${(showPdfInvoice.total - (showPdfInvoice.total / 1.13)).toFixed(2)}</p>
+                {showPdfInvoice.descuento > 0 && <p>DESCUENTO: -${showPdfInvoice.descuento.toFixed(2)}</p>}
+                <p>SUBTOTAL GRAVADO: ${showPdfInvoice.baseGravable.toFixed(2)}</p>
+                <p>IVA (13%): ${showPdfInvoice.impuesto.toFixed(2)}</p>
                 <p className="font-black text-sm text-emerald-400 border-t border-dashed border-slate-800 pt-2">
                   TOTAL A PAGAR: ${showPdfInvoice.total.toFixed(2)}
                 </p>
