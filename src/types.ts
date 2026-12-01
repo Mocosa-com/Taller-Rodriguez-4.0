@@ -12,6 +12,21 @@ export interface Usuario {
   fechaContratacion: string;
   tieneLicencia: boolean;
   avatarUrl?: string;
+  /** Mensual: un pago al mes. Quincenal: dos pagos (1ra y 2da quincena) con la mitad del sueldo base cada uno. */
+  frecuenciaPago: 'Mensual' | 'Quincenal';
+  /** Descuento manual máximo (%) que este usuario puede aplicar al facturar (lo define el servidor). */
+  maxDescuento?: number;
+}
+
+export type TipoPeriodoPago = 'MENSUAL' | 'QUINCENA_1' | 'QUINCENA_2';
+
+/** Foto del estado del vehículo; la imagen se descarga aparte con el token de sesión. */
+export interface FotoVehiculo {
+  id: string;
+  descripcion: string;
+  fecha: string;
+  subidaPor: string;
+  subidaPorId: string;
 }
 
 export interface TrabajoRealizado {
@@ -39,6 +54,7 @@ export interface Vehiculo {
   tarjetaUrlFront?: string;
   tarjetaUrlBack?: string;
   trabajosRealizados: TrabajoRealizado[];
+  fotos: FotoVehiculo[];
 }
 
 export interface Cliente {
@@ -114,6 +130,8 @@ export interface Factura {
   impuesto: number;
   total: number;
   fecha: string;
+  /** Instante exacto de emisión (ISO), para agrupar ventas por hora. */
+  emitidaEn: string;
   emitidaPor: string;
   items: FacturaItem[];
   ofertaId?: string;
@@ -153,7 +171,11 @@ export interface RegistroSueldo {
   id: string;
   empleadoId: string;
   monto: number;
+  /** Etiqueta legible del período, p. ej. "1ra quincena Noviembre 2026". */
   mes: string;
+  /** Mes estructurado (YYYY-MM); vacío en pagos antiguos registrados con texto libre. */
+  periodoMes?: string;
+  periodoTipo: TipoPeriodoPago;
   porcentaje: number;
   fechaPago: string;
   detalle: string;

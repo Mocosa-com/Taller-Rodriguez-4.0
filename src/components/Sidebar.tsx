@@ -149,11 +149,11 @@ export function Sidebar({
                     className={`w-full flex items-center gap-2.5 px-3 py-2 rounded-xl text-xs font-semibold transition-all duration-205 group relative ${
                       isActive
                         ? 'bg-gradient-to-r from-violet-600 to-fuchsia-600 text-white shadow-lg shadow-violet-500/20'
-                        : 'text-slate-300 hover:bg-slate-850/60 hover:text-white'
+                        : 'text-slate-300 hover:bg-slate-800/60 hover:text-white'
                     }`}
                   >
                     <div className={`p-1.5 rounded-lg transition-colors ${
-                      isActive ? 'bg-white/10 text-white' : 'bg-slate-850/40 text-slate-400 group-hover:text-white'
+                      isActive ? 'bg-white/10 text-white' : 'bg-slate-800/40 text-slate-400 group-hover:text-white'
                     }`}>
                       {item.img ? (
                         <img src={item.img} alt="" className="w-5 h-5 object-contain" />
@@ -217,7 +217,7 @@ export function Sidebar({
           </button>
           <button
             onClick={onLogout}
-            className="p-1 text-slate-450 hover:text-rose-450 transition-colors cursor-pointer"
+            className="p-1 text-slate-500 hover:text-rose-500 transition-colors cursor-pointer"
             title="Cerrar Sesión"
           >
             <LogOut className="w-3.5 h-3.5" />

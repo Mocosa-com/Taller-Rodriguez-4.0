@@ -5,7 +5,7 @@ import * as argon2 from 'argon2';
 import { createHash, randomBytes } from 'node:crypto';
 import { SignJWT } from 'jose';
 import { AuditService } from '../../common/audit/audit.service';
-import { JWT_AUDIENCE, JWT_ISSUER } from '../../common/auth/auth.types';
+import { JWT_AUDIENCE, JWT_ISSUER, maxManualDiscount } from '../../common/auth/auth.types';
 import { PrismaService } from '../../common/database/prisma.service';
 
 const MAX_FAILED_ATTEMPTS = 5;
@@ -13,7 +13,7 @@ const LOCK_MINUTES = 15;
 // Si dos pestanas renuevan a la vez, la segunda reutiliza un token recien rotado: no es robo.
 const REUSE_GRACE_MS = 30_000;
 
-export const PUBLIC_USER_FIELDS = { id: true, name: true, dui: true, phone: true, email: true, role: true, avatarUrl: true, baseSalary: true, commissionPercent: true, hiredAt: true, hasLicense: true } as const;
+export const PUBLIC_USER_FIELDS = { id: true, name: true, dui: true, phone: true, email: true, role: true, avatarUrl: true, baseSalary: true, commissionPercent: true, hiredAt: true, hasLicense: true, payFrequency: true } as const;
 
 export interface SessionTokens { accessToken: string; refreshToken: string; refreshExpiresAt: Date; }
 
@@ -24,6 +24,7 @@ export class AuthService {
   private readonly secret: Uint8Array;
   private readonly accessTtl: string;
   private readonly refreshTtlMs: number;
+  private readonly frontDeskMaxDiscount: number;
   // Hash real para verificar cuando el usuario no existe y no revelar por tiempo de respuesta si existe.
   private readonly dummyHash = argon2.hash(randomBytes(16).toString('hex'), { type: argon2.argon2id });
 
@@ -31,6 +32,7 @@ export class AuthService {
     this.secret = new TextEncoder().encode(config.getOrThrow<string>('JWT_ACCESS_SECRET'));
     this.accessTtl = config.get<string>('JWT_ACCESS_TTL', '15m');
     this.refreshTtlMs = Number(config.get<string>('REFRESH_TOKEN_TTL_DAYS', '7')) * 86_400_000;
+    this.frontDeskMaxDiscount = Number(config.get<string>('MAX_FRONTDESK_DISCOUNT_PERCENT', '15'));
   }
 
   async login(identifier: string, password: string, ip: string) {
@@ -84,14 +86,15 @@ export class AuthService {
     await this.prisma.refreshToken.deleteMany({ where: { tokenHash: sha256(rawToken) } });
   }
 
-  me(id: string) {
-    return this.prisma.user.findUniqueOrThrow({ where: { id }, select: PUBLIC_USER_FIELDS });
+  async me(id: string) {
+    const user = await this.prisma.user.findUniqueOrThrow({ where: { id }, select: PUBLIC_USER_FIELDS });
+    return { ...user, maxDiscountPercent: maxManualDiscount(user.role, this.frontDeskMaxDiscount) };
   }
 
   async updateProfile(id: string, data: { name?: string; phone?: string; email?: string | null; avatarUrl?: string | null }) {
     const updated = await this.prisma.user.update({ where: { id }, data: { ...data, email: data.email === undefined ? undefined : data.email?.toLowerCase() ?? null }, select: PUBLIC_USER_FIELDS });
     await this.audit.log({ actorId: id, action: 'PERFIL_ACTUALIZADO', entity: 'User', entityId: id, after: { name: updated.name, phone: updated.phone, email: updated.email } });
-    return updated;
+    return this.me(id);
   }
 
   async changePassword(id: string, currentPassword: string, newPassword: string): Promise<void> {

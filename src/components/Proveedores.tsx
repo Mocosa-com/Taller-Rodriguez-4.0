@@ -182,7 +182,7 @@ export function Proveedores({
                 <select
                   value={locacion}
                   onChange={(e) => setLocacion(e.target.value)}
-                  className="w-full text-xs bg-slate-950 border border-slate-800 text-slate-250 rounded-xl p-2.5 outline-none focus:border-violet-500 transition-colors font-semibold"
+                  className="w-full text-xs bg-slate-950 border border-slate-800 text-slate-200 rounded-xl p-2.5 outline-none focus:border-violet-500 transition-colors font-semibold"
                 >
                   {departamentos.map(dep => (
                     <option key={dep} value={dep} className="bg-slate-950 text-slate-100">{dep}</option>
@@ -240,7 +240,7 @@ export function Proveedores({
                     setTipo('Nacional');
                     setLocacion('San Salvador');
                   }}
-                  className="flex-1 py-3 text-center text-slate-300 bg-slate-850 hover:bg-slate-800 border border-slate-800 font-semibold rounded-xl"
+                  className="flex-1 py-3 text-center text-slate-300 bg-slate-800 hover:bg-slate-800 border border-slate-800 font-semibold rounded-xl"
                 >
                   Cancelar
                 </button>
@@ -262,7 +262,7 @@ export function Proveedores({
           {/* Filters & Search Row */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-slate-800/80">
             {/* National / International selector */}
-            <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-850 gap-1">
+            <div className="flex bg-slate-950 p-1 rounded-xl border border-slate-800 gap-1">
               {(['Todos', 'Nacional', 'Internacional'] as const).map((t) => (
                 <button
                   key={t}
@@ -294,7 +294,7 @@ export function Proveedores({
           <div className="overflow-x-auto">
             <table className="w-full text-left border-collapse">
               <thead>
-                <tr className="bg-slate-950/40 text-[10px] font-bold text-slate-450 uppercase tracking-widest border-b border-slate-800">
+                <tr className="bg-slate-950/40 text-[10px] font-bold text-slate-500 uppercase tracking-widest border-b border-slate-800">
                   <th className="py-3.5 px-4 text-slate-400">Proveedor</th>
                   <th className="py-3.5 px-4 text-slate-400">Tipo</th>
                   <th className="py-3.5 px-4 text-slate-400">Locación / País</th>
@@ -318,16 +318,16 @@ export function Proveedores({
                 }).map((p) => {
                   const provTipo = p.tipo || 'Nacional';
                   return (
-                    <tr key={p.id} className="hover:bg-slate-850/30 transition-colors">
+                    <tr key={p.id} className="hover:bg-slate-800/30 transition-colors">
                       <td className="py-4 px-4">
                         <div className="font-extrabold text-white text-sm">{p.nombre}</div>
-                        <div className="text-[10px] text-slate-450 font-semibold flex items-center gap-2 mt-1">
-                          <span className="flex items-center gap-1 bg-slate-950/80 border border-slate-850 px-2 py-0.5 rounded-md text-slate-100 font-mono">
+                        <div className="text-[10px] text-slate-500 font-semibold flex items-center gap-2 mt-1">
+                          <span className="flex items-center gap-1 bg-slate-950/80 border border-slate-800 px-2 py-0.5 rounded-md text-slate-100 font-mono">
                             <Phone className="w-3 h-3 text-violet-500" />
                             <span>{p.telefono}</span>
                           </span>
                           {p.correo && (
-                            <span className="flex items-center gap-1 bg-slate-950/80 border border-slate-850 px-2 py-0.5 rounded-md text-slate-100">
+                            <span className="flex items-center gap-1 bg-slate-950/80 border border-slate-800 px-2 py-0.5 rounded-md text-slate-100">
                               <Mail className="w-3.5 h-3.5 text-violet-500" />
                               <span>{p.correo}</span>
                             </span>
@@ -350,7 +350,7 @@ export function Proveedores({
                             {p.pais || 'No especificado'}
                           </span>
                         ) : (
-                          <span className="inline-flex items-center gap-1 bg-slate-950/80 text-slate-3 w-max border border-slate-800 px-3 py-1 rounded-full text-[10px]">
+                          <span className="inline-flex items-center gap-1 bg-slate-950/80 text-slate-300 w-max border border-slate-800 px-3 py-1 rounded-full text-[10px]">
                             <MapPin className="w-3.5 h-3.5 text-slate-500" />
                             El Salvador ({p.locacion})
                           </span>
@@ -362,7 +362,7 @@ export function Proveedores({
                           <button
                             hidden={!canEdit}
                             onClick={() => handleOpenEdit(p)}
-                            className="p-2 text-orange-400 bg-slate-950 hover:bg-orange-650/30 border border-slate-800 rounded-xl transition-all cursor-pointer"
+                            className="p-2 text-orange-400 bg-slate-950 hover:bg-orange-600/30 border border-slate-800 rounded-xl transition-all cursor-pointer"
                             title="Editar"
                           >
                             <Edit3 className="w-3.5 h-3.5" />

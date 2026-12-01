@@ -23,6 +23,9 @@ export function validateEnv(raw: Record<string, unknown>): Record<string, unknow
   const refreshDays = Number(env.REFRESH_TOKEN_TTL_DAYS ?? 7);
   if (!Number.isInteger(refreshDays) || refreshDays < 1 || refreshDays > 90) errors.push('REFRESH_TOKEN_TTL_DAYS debe ser un entero entre 1 y 90.');
 
+  const maxDiscount = Number(env.MAX_FRONTDESK_DISCOUNT_PERCENT ?? 15);
+  if (!Number.isFinite(maxDiscount) || maxDiscount < 0 || maxDiscount > 100) errors.push('MAX_FRONTDESK_DISCOUNT_PERCENT debe estar entre 0 y 100.');
+
   if (production && !env.CORS_ORIGIN) errors.push('CORS_ORIGIN es obligatoria en produccion.');
 
   if (errors.length) throw new Error(`Configuracion invalida:\n- ${errors.join('\n- ')}`);

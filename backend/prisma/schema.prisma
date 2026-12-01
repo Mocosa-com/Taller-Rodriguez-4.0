@@ -55,6 +55,8 @@ model User {
   commissionPercent   Decimal             @default(0) @db.Decimal(5, 2)
   hiredAt             DateTime            @db.Date
   hasLicense          Boolean             @default(false)
+  // MENSUAL o QUINCENAL: define si el sueldo base se paga en uno o dos pagos al mes.
+  payFrequency        String              @default("MENSUAL") @db.VarChar(10)
   avatarUrl           String?
   passwordHash        String
   active              Boolean             @default(true)
@@ -77,6 +79,7 @@ model User {
   approvedVacations   Vacation[]          @relation("approvedVacations")
   workOrders          WorkOrder[]         @relation("mechanicWorkOrders")
   refreshTokens       RefreshToken[]
+  vehiclePhotos       VehiclePhoto[]      @relation("uploadedPhotos")
 }
 
 model Customer {
@@ -114,28 +117,29 @@ model Supplier {
 }
 
 model Vehicle {
-  id                   String        @id @default(uuid()) @db.Uuid
-  customerId           String        @db.Uuid
+  id                   String         @id @default(uuid()) @db.Uuid
+  customerId           String         @db.Uuid
   // Opcional: un vehiculo puede ingresar con placa "en tramite" (NULL no choca con UNIQUE).
-  plate                String?       @unique @db.VarChar(20)
-  make                 String        @db.VarChar(80)
-  model                String        @db.VarChar(80)
+  plate                String?        @unique @db.VarChar(20)
+  make                 String         @db.VarChar(80)
+  model                String         @db.VarChar(80)
   modelYear            Int
-  status               VehicleStatus @default(EN_REVISION)
-  intakeAt             DateTime      @default(now())
+  status               VehicleStatus  @default(EN_REVISION)
+  intakeAt             DateTime       @default(now())
   deliveredAt          DateTime?
   // Fecha estimada de salida; nunca anterior a la fecha de ingreso.
-  estimatedExitOn      DateTime?     @db.Date
-  diagnosis            String        @default("")
-  assignedMechanicId   String?       @db.Uuid
+  estimatedExitOn      DateTime?      @db.Date
+  diagnosis            String         @default("")
+  assignedMechanicId   String?        @db.Uuid
   photoUrl             String?
   registrationFrontUrl String?
   registrationBackUrl  String?
-  updatedAt            DateTime      @default(now()) @updatedAt
-  customer             Customer      @relation(fields: [customerId], references: [id])
-  assignedMechanic     User?         @relation("assignedMechanic", fields: [assignedMechanicId], references: [id])
+  updatedAt            DateTime       @default(now()) @updatedAt
+  customer             Customer       @relation(fields: [customerId], references: [id])
+  assignedMechanic     User?          @relation("assignedMechanic", fields: [assignedMechanicId], references: [id])
   workOrders           WorkOrder[]
   invoices             Invoice[]
+  photos               VehiclePhoto[]
 
   @@index([customerId])
   @@index([assignedMechanicId])
@@ -253,7 +257,7 @@ model Invoice {
   annulledAt            DateTime?
   annulledById          String?             @db.Uuid
   annulmentReason       String?
-  customer              Customer?           @relation(fields: [customerId], references: [id])
+  customer              Customer?           @relation(fields: [customerId], references: [id], onDelete: Restrict)
   vehicle               Vehicle?            @relation(fields: [vehicleId], references: [id])
   shift                 CashShift           @relation(fields: [shiftId], references: [id])
   issuedBy              User                @relation("issuedInvoices", fields: [issuedById], references: [id])
@@ -326,6 +330,9 @@ model SalaryPayment {
   employeeId        String    @db.Uuid
   paidById          String    @db.Uuid
   period            String    @db.VarChar(30)
+  // Periodo estructurado: mes (YYYY-MM) y tipo (MENSUAL, QUINCENA_1, QUINCENA_2). NULL en pagos antiguos.
+  periodMonth       String?   @db.VarChar(7)
+  periodType        String    @default("MENSUAL") @db.VarChar(12)
   amount            Decimal   @db.Decimal(12, 2)
   commissionPercent Decimal   @default(0) @db.Decimal(5, 2)
   detail            String    @default("")
@@ -386,4 +393,20 @@ model RefreshToken {
 
   @@index([userId])
   @@index([expiresAt])
+}
+
+/// Fotos del estado del vehiculo (maximo 5 por vehiculo), con descripcion opcional de lo que esta mal.
+model VehiclePhoto {
+  id           String   @id @default(uuid()) @db.Uuid
+  vehicleId    String   @db.Uuid
+  mimeType     String   @db.VarChar(30)
+  size         Int
+  data         Bytes
+  description  String   @default("") @db.VarChar(500)
+  uploadedById String   @db.Uuid
+  createdAt    DateTime @default(now())
+  vehicle      Vehicle  @relation(fields: [vehicleId], references: [id], onDelete: Cascade)
+  uploadedBy   User     @relation("uploadedPhotos", fields: [uploadedById], references: [id])
+
+  @@index([vehicleId, createdAt])
 }

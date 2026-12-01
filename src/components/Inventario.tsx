@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { parseCsv } from '../utils/csv';
 import { Producto, Proveedor } from '../types';
 import { todayLocal } from '../utils/dates';
 import {
@@ -245,36 +246,20 @@ export function Inventario({
     if (window.confirm(`¿Seguro que desea retirar del catálogo: ${p.nombre}?`)) await onDeleteProducto(p.id);
   };
 
-  const parseCsvLine = (line: string) => {
-    const values: string[] = [];
-    let value = '';
-    let quoted = false;
-    for (let index = 0; index < line.length; index += 1) {
-      const char = line[index];
-      if (char === '"' && line[index + 1] === '"') { value += '"'; index += 1; }
-      else if (char === '"') quoted = !quoted;
-      else if (char === ',' && !quoted) { values.push(value.trim()); value = ''; }
-      else value += char;
-    }
-    values.push(value.trim());
-    return values;
-  };
-
   const handleImportCsv = async (event: React.ChangeEvent<HTMLInputElement>) => {
     const file = event.target.files?.[0];
     event.target.value = '';
     if (!file) return;
     if (file.size > 2 * 1024 * 1024) { setImportMessage('El archivo supera 2 MB. Divídalo en partes más pequeñas.'); return; }
-    const lines = (await file.text()).replace(/^﻿/, '').split(/\r?\n/).filter(line => line.trim());
+    const lines = parseCsv(await file.text());
     if (lines.length < 2) { setImportMessage('El CSV debe tener encabezados y al menos un artículo.'); return; }
     if (lines.length > 2001) { setImportMessage('El CSV admite como máximo 2000 artículos por importación.'); return; }
-    const headers = parseCsvLine(lines[0]).map(header => header.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim());
+    const headers = lines[0].map(header => header.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim());
     const valueOf = (row: string[], names: string[]) => (row[headers.findIndex(header => names.includes(header))] || '').replace(/^'(?=[=+\-@])/, '');
     const pending = new Map<string, { product: Omit<Producto, 'id'>; stock: number }>();
     let generatedSkuNumber = highestSkuNumber();
     let rejected = 0;
-    lines.slice(1).forEach(line => {
-      const row = parseCsvLine(line);
+    lines.slice(1).forEach(row => {
       const nombre = valueOf(row, ['nombre', 'name', 'producto']).trim().slice(0, 150);
       if (!nombre) { rejected += 1; return; }
       const tipo = valueOf(row, ['tipo', 'type']).toLowerCase() === 'servicio' ? 'Servicio' : 'Producto';
@@ -315,7 +300,8 @@ export function Inventario({
 
   const handleStockAdjustIn = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedProd || !Number.isFinite(stockAmount) || stockAmount < 1 || isSaving) return;
+    if (!selectedProd || isSaving) return;
+    if (!Number.isInteger(stockAmount) || stockAmount < 1) { alert('Ingrese una cantidad entera mayor a cero.'); return; }
     setIsSaving(true);
     const ok = await onAdjustStock(selectedProd.id, stockAmount, stockObs.trim() || 'Entrada de almacén');
     setIsSaving(false);
@@ -326,7 +312,8 @@ export function Inventario({
 
   const handleStockAdjustOut = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedProd || !Number.isFinite(stockAmount) || stockAmount < 1 || isSaving) return;
+    if (!selectedProd || isSaving) return;
+    if (!Number.isInteger(stockAmount) || stockAmount < 1) { alert('Ingrese una cantidad entera mayor a cero.'); return; }
     if (stockAmount > selectedProd.stock) {
       alert('Error: No puede retirar más unidades de las registradas actualmente en almacén.');
       return;
@@ -362,7 +349,7 @@ export function Inventario({
             <button
               hidden={!canEdit}
               onClick={() => csvInputRef.current?.click()}
-              className="flex items-center gap-1.5 text-xs font-bold text-slate-350 bg-slate-850 hover:bg-slate-800 border border-slate-805 rounded-xl px-3.5 py-2.5 cursor-pointer transition-all"
+              className="flex items-center gap-1.5 text-xs font-bold text-slate-350 bg-slate-800 hover:bg-slate-800 border border-slate-800 rounded-xl px-3.5 py-2.5 cursor-pointer transition-all"
             >
               <Upload className="w-4 h-4 text-slate-500" />
               <span>Importar CSV</span>
@@ -371,7 +358,7 @@ export function Inventario({
 
             <button
               onClick={handleExportCsv}
-              className="flex items-center gap-1.5 text-xs font-bold text-slate-350 bg-slate-850 hover:bg-slate-800 border border-slate-805 rounded-xl px-3.5 py-2.5 cursor-pointer transition-all"
+              className="flex items-center gap-1.5 text-xs font-bold text-slate-350 bg-slate-800 hover:bg-slate-800 border border-slate-800 rounded-xl px-3.5 py-2.5 cursor-pointer transition-all"
             >
               <Download className="w-4 h-4 text-slate-500" />
               <span>Exportar Todo</span>
@@ -397,8 +384,8 @@ export function Inventario({
         )}
 
         {/* Row 2: Categories Filters (Seamless layout, no separate card box) */}
-        <div className="flex items-center gap-2 flex-wrap py-1.5 overflow-x-auto border-b border-slate-850/30 pb-4">
-          <span className="text-xs font-black text-slate-450 uppercase tracking-widest mr-2">Categorías:</span>
+        <div className="flex items-center gap-2 flex-wrap py-1.5 overflow-x-auto border-b border-slate-800/30 pb-4">
+          <span className="text-xs font-black text-slate-500 uppercase tracking-widest mr-2">Categorías:</span>
           {categories.map(cat => (
             <button
               key={cat}
@@ -406,7 +393,7 @@ export function Inventario({
               className={`px-3.5 py-1.5 text-xs font-bold rounded-full border transition-all cursor-pointer ${
                 selectedCategory === cat
                   ? 'bg-violet-600 text-white border-violet-500 shadow-sm shadow-violet-500/20'
-                  : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:bg-slate-850 hover:text-white'
+                  : 'bg-slate-950/60 border-slate-800 text-slate-400 hover:bg-slate-800 hover:text-white'
               }`}
             >
               {cat}
@@ -471,7 +458,7 @@ export function Inventario({
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <div className="font-extrabold text-white text-sm">{p.nombre}</div>
-                      <div className="text-[10px] text-slate-450 mt-0.5">{p.descripcion}</div>
+                      <div className="text-[10px] text-slate-500 mt-0.5">{p.descripcion}</div>
                       <div className="text-[10px] font-mono font-black text-violet-400 mt-1">{p.sku}</div>
                     </div>
                     <span className={`px-2 py-0.5 rounded text-[9px] font-bold flex-shrink-0 ${
@@ -483,7 +470,7 @@ export function Inventario({
 
                   <div className="flex items-center justify-between">
                     <div className="flex items-center gap-1.5 font-bold">
-                      <span className="text-[10px] text-slate-450 uppercase font-bold mr-1">Stock:</span>
+                      <span className="text-[10px] text-slate-500 uppercase font-bold mr-1">Stock:</span>
                       {p.tipo === 'Producto' ? (
                         <>
                           <span className={`px-2.5 py-1 rounded-full font-mono font-black ${
@@ -545,7 +532,7 @@ export function Inventario({
                     <button
                       hidden={!canDelete}
                       onClick={() => void handleDelete(p)}
-                      className="p-2 text-red-600 hover:bg-red-600 hover:text-white border border-red-150/55 rounded-xl transition-all cursor-pointer"
+                      className="p-2 text-red-600 hover:bg-red-600 hover:text-white border border-red-100/55 rounded-xl transition-all cursor-pointer"
                       title="Eliminar"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -587,7 +574,7 @@ export function Inventario({
                       <td className="py-4 px-5 font-mono font-black text-violet-400">{p.sku}</td>
                       <td className="py-4 px-5">
                         <div className="font-extrabold text-white text-sm">{p.nombre}</div>
-                        <div className="text-[10px] text-slate-450 mt-0.5 truncate max-w-xs">{p.descripcion}</div>
+                        <div className="text-[10px] text-slate-500 mt-0.5 truncate max-w-xs">{p.descripcion}</div>
                       </td>
                       <td className="py-4 px-5">
                         <span className={`px-2 py-0.5 rounded text-[9px] font-bold ${
@@ -600,7 +587,7 @@ export function Inventario({
                         {p.tipo === 'Producto' ? (
                           <div className="flex items-center gap-1.5 font-bold">
                             <span className={`px-2.5 py-1 rounded-full font-mono font-black ${
-                              isCritical ? 'bg-red-500/20 text-red-00 border border-red-500/30' : 'bg-slate-800 text-slate-300 border border-slate-700'
+                              isCritical ? 'bg-red-500/20 text-red-500 border border-red-500/30' : 'bg-slate-800 text-slate-300 border border-slate-700'
                             }`}>
                               {p.stock}
                             </span>
@@ -658,7 +645,7 @@ export function Inventario({
                           <button
                             hidden={!canDelete}
                             onClick={() => void handleDelete(p)}
-                            className="p-2 text-red-600 hover:bg-red-50 hover:text-red-600 border border-red-150/55 rounded-xl transition-all cursor-pointer"
+                            className="p-2 text-red-600 hover:bg-red-50 hover:text-red-600 border border-red-100/55 rounded-xl transition-all cursor-pointer"
                             title="Eliminar"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -811,7 +798,7 @@ export function Inventario({
                 <button
                   type="button"
                   onClick={() => setIsAddOpen(false)}
-                  className="text-xs font-semibold text-slate-300 bg-slate-850 hover:bg-slate-800 px-4 py-2.5 rounded-xl transition-colors cursor-pointer"
+                  className="text-xs font-semibold text-slate-300 bg-slate-800 hover:bg-slate-800 px-4 py-2.5 rounded-xl transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -963,7 +950,7 @@ export function Inventario({
                 <button
                   type="button"
                   onClick={() => setIsEditOpen(false)}
-                  className="text-xs font-semibold text-slate-300 bg-slate-850 hover:bg-slate-800 px-4 py-2.5 rounded-xl transition-colors cursor-pointer"
+                  className="text-xs font-semibold text-slate-300 bg-slate-800 hover:bg-slate-800 px-4 py-2.5 rounded-xl transition-colors cursor-pointer"
                 >
                   Cerrar
                 </button>
@@ -993,7 +980,7 @@ export function Inventario({
             </div>
 
             <form onSubmit={(e) => void handleStockAdjustIn(e)} className="p-5 space-y-4">
-              <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-850 text-xs text-slate-300 space-y-1">
+              <div className="bg-slate-950 p-3.5 rounded-xl border border-slate-800 text-xs text-slate-300 space-y-1">
                 <p className="font-semibold text-slate-400">Stock actual: <span className="text-white font-mono">{selectedProd.stock}</span> uds.</p>
                 <p className="font-semibold text-slate-400">SKU: <span className="text-white font-mono">{selectedProd.sku}</span></p>
               </div>
@@ -1005,7 +992,7 @@ export function Inventario({
                   min="1"
                   required
                   value={stockAmount}
-                  onChange={(e) => setStockAmount(parseInt(e.target.value) || 1)}
+                  onChange={(e) => setStockAmount(Math.max(0, parseInt(e.target.value) || 0))}
                   className="w-full text-xs bg-slate-950 border border-slate-800 rounded-xl p-2.5 outline-none font-bold text-white focus:border-emerald-500 font-mono"
                 />
               </div>
@@ -1021,11 +1008,11 @@ export function Inventario({
                 />
               </div>
 
-              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-850">
+              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-800">
                 <button
                   type="button"
                   onClick={() => setIsStockInOpen(false)}
-                  className="bg-slate-850 hover:bg-slate-800 text-slate-300 text-xs px-4 py-2.5 rounded-xl font-semibold transition-all cursor-pointer"
+                  className="bg-slate-800 hover:bg-slate-800 text-slate-300 text-xs px-4 py-2.5 rounded-xl font-semibold transition-all cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -1067,7 +1054,7 @@ export function Inventario({
                   max={selectedProd.stock}
                   required
                   value={stockAmount}
-                  onChange={(e) => setStockAmount(parseInt(e.target.value) || 1)}
+                  onChange={(e) => setStockAmount(Math.max(0, parseInt(e.target.value) || 0))}
                   className="w-full text-xs bg-slate-950 border border-slate-800 rounded-xl p-2.5 outline-none font-bold font-mono text-red-400 focus:border-red-500"
                 />
               </div>
@@ -1083,11 +1070,11 @@ export function Inventario({
                 />
               </div>
 
-              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-850">
+              <div className="flex justify-end gap-2.5 pt-3 border-t border-slate-800">
                 <button
                   type="button"
                   onClick={() => setIsStockOutOpen(false)}
-                  className="bg-slate-850 hover:bg-slate-800 text-slate-300 text-xs px-4 py-2.5 rounded-xl font-semibold transition-all cursor-pointer"
+                  className="bg-slate-800 hover:bg-slate-800 text-slate-300 text-xs px-4 py-2.5 rounded-xl font-semibold transition-all cursor-pointer"
                 >
                   Cancelar
                 </button>

@@ -72,7 +72,7 @@ export function Clientes({
 
   // Report state (for filing client logs)
   const [reportNotes, setReportNotes] = useState('');
-  const [reportType, setReportType] = useState('Incidencia');
+  const [reportType, setReportType] = useState('Mala conducta');
 
   // Filter clients
   const filteredClientes = clientes.filter(c => {
@@ -125,7 +125,7 @@ export function Clientes({
   const handleOpenReport = (cli: Cliente) => {
     setSelectedCliente(cli);
     setReportNotes('');
-    setReportType('Comportamiento');
+    setReportType('Mala conducta');
     setIsReportOpen(true);
   };
 
@@ -218,7 +218,7 @@ export function Clientes({
         {canEdit && <button
           id="btn-open-add-cliente"
           onClick={handleOpenAdd}
-          className="flex items-center gap-1.5 text-xs font-black text-white bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-105 px-4 py-3 rounded-xl shadow-lg shadow-orange-505/10 cursor-pointer uppercase tracking-wider scale-100 hover:scale-[1.02] active:scale-[0.98] transition-all"
+          className="flex items-center gap-1.5 text-xs font-black text-white bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-105 px-4 py-3 rounded-xl shadow-lg shadow-orange-500/10 cursor-pointer uppercase tracking-wider scale-100 hover:scale-[1.02] active:scale-[0.98] transition-all"
         >
           <UserPlus className="w-4 h-4" />
           <span>Agregar cliente</span>
@@ -235,7 +235,7 @@ export function Clientes({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Buscar por nombre, teléfono, DUI o correo..."
-            className="w-full text-xs font-semibold bg-slate-950 border border-slate-850 text-white rounded-xl py-2.5 pl-9 pr-4 outline-none focus:border-orange-500 transition-colors"
+            className="w-full text-xs font-semibold bg-slate-950 border border-slate-800 text-white rounded-xl py-2.5 pl-9 pr-4 outline-none focus:border-orange-500 transition-colors"
           />
         </div>
 
@@ -243,7 +243,7 @@ export function Clientes({
           id="freq-filter"
           value={freqFilter}
           onChange={(e) => setFreqFilter(e.target.value)}
-          className="text-xs bg-slate-950 text-slate-300 border border-slate-850 rounded-xl py-2 px-3 outline-none cursor-pointer font-bold focus:border-orange-500"
+          className="text-xs bg-slate-950 text-slate-300 border border-slate-800 rounded-xl py-2 px-3 outline-none cursor-pointer font-bold focus:border-orange-500"
         >
           <option value="todos" className="bg-slate-950 text-slate-200">Todas las frecuencias</option>
           <option value="Frecuente" className="bg-slate-950 text-slate-200">Frecuente</option>
@@ -358,7 +358,7 @@ export function Clientes({
                 const activeVehs = vehiculosActivos(vehiculos, c.id);
 
                 return (
-                  <tr key={c.id} className="hover:bg-slate-850/30 transition-colors">
+                  <tr key={c.id} className="hover:bg-slate-800/30 transition-colors">
                     <td className="py-4 px-5">
                       <div className="font-extrabold text-white text-sm">{c.nombre}</div>
                       <div className="text-[10px] text-slate-400 font-medium flex items-center gap-1 mt-0.5">
@@ -481,7 +481,7 @@ export function Clientes({
                     value={formData.nombre}
                     onChange={(e) => setFormData(prev => ({ ...prev, nombre: e.target.value }))}
                     placeholder="Ej. Santiago"
-                    className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-semibold"
+                    className="w-full text-xs bg-slate-950 border border-slate-800 rounded-xl p-2.5 outline-none focus:border-orange-500 text-white font-semibold"
                   />
                 </div>
                 <div>
@@ -490,7 +490,7 @@ export function Clientes({
                     value={formData.telefono}
                     type="tel" inputMode="numeric" maxLength={9} onChange={(e) => setFormData(prev => ({ ...prev, telefono: formatPhone(e.target.value) }))}
                     placeholder="Ej. 7850-2412"
-                    className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-semibold"
+                    className="w-full text-xs bg-slate-950 border border-slate-800 rounded-xl p-2.5 outline-none focus:border-orange-500 text-white font-semibold"
                   />
                 </div>
               </div>
@@ -504,7 +504,7 @@ export function Clientes({
                     value={formData.dui}
                     inputMode="numeric" maxLength={10} onChange={(e) => setFormData(prev => ({ ...prev, dui: formatDui(e.target.value) }))}
                     placeholder="Ej. 05128362-9"
-                    className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-mono"
+                    className="w-full text-xs bg-slate-950 border border-slate-800 rounded-xl p-2.5 outline-none focus:border-orange-500 text-white font-mono"
                   />
                 </div>
                 <div>
@@ -514,7 +514,7 @@ export function Clientes({
                     value={formData.correo}
                     onChange={(e) => setFormData(prev => ({ ...prev, correo: e.target.value }))}
                     placeholder="correo@ejemplo.com"
-                    className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white"
+                    className="w-full text-xs bg-slate-950 border border-slate-800 rounded-xl p-2.5 outline-none focus:border-orange-500 text-white"
                   />
                 </div>
               </div>
@@ -528,7 +528,7 @@ export function Clientes({
                     value={formData.nit}
                     inputMode="numeric" maxLength={17} onChange={(e) => setFormData(prev => ({ ...prev, nit: formatNit(e.target.value) }))}
                     placeholder="0614-230985-102-1"
-                    className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-mono"
+                    className="w-full text-xs bg-slate-950 border border-slate-800 rounded-xl p-2.5 outline-none focus:border-orange-500 text-white font-mono"
                   />
                 </div>
                 <div>
@@ -538,7 +538,7 @@ export function Clientes({
                     value={formData.nrc}
                     inputMode="numeric" maxLength={9} onChange={(e) => setFormData(prev => ({ ...prev, nrc: formatNrc(e.target.value) }))}
                     placeholder="Ej. 123456-7"
-                    className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-mono"
+                    className="w-full text-xs bg-slate-950 border border-slate-800 rounded-xl p-2.5 outline-none focus:border-orange-500 text-white font-mono"
                   />
                 </div>
               </div>
@@ -548,7 +548,7 @@ export function Clientes({
                 <select
                   value={formData.frecuenciaVisita}
                   onChange={(e) => setFormData(prev => ({ ...prev, frecuenciaVisita: e.target.value as any }))}
-                  className="w-full text-xs bg-slate-950 border border-slate-850 text-slate-200 rounded-xl p-2.5 outline-none focus:border-orange-550 font-semibold"
+                  className="w-full text-xs bg-slate-950 border border-slate-800 text-slate-200 rounded-xl p-2.5 outline-none focus:border-orange-500 font-semibold"
                 >
                   <option value="Frecuente" className="bg-slate-950 text-white">Frecuente</option>
                   <option value="Regular" className="bg-slate-950 text-white">Regular</option>
@@ -563,7 +563,7 @@ export function Clientes({
                   rows={2}
                   onChange={(e) => setFormData(prev => ({ ...prev, direccion: e.target.value }))}
                   placeholder="Dirección del cliente..."
-                  className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-3 outline-none focus:border-orange-550 text-white"
+                  className="w-full text-xs bg-slate-950 border border-slate-800 rounded-xl p-3 outline-none focus:border-orange-500 text-white"
                 />
               </div>
 
@@ -584,7 +584,7 @@ export function Clientes({
                 <button
                   type="button"
                   onClick={() => setIsAddOpen(false)}
-                  className="text-xs font-semibold text-slate-300 bg-slate-850 hover:bg-slate-800 border border-slate-800 px-4 py-2.5 rounded-xl cursor-pointer"
+                  className="text-xs font-semibold text-slate-300 bg-slate-800 hover:bg-slate-800 border border-slate-800 px-4 py-2.5 rounded-xl cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -630,7 +630,7 @@ export function Clientes({
                     required
                     value={formData.nombre}
                     onChange={(e) => setFormData(prev => ({ ...prev, nombre: e.target.value }))}
-                    className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-semibold"
+                    className="w-full text-xs bg-slate-950 border border-slate-800 rounded-xl p-2.5 outline-none focus:border-orange-500 text-white font-semibold"
                   />
                 </div>
                 <div>
@@ -638,7 +638,7 @@ export function Clientes({
                   <input
                     value={formData.telefono}
                     type="tel" inputMode="numeric" maxLength={9} onChange={(e) => setFormData(prev => ({ ...prev, telefono: formatPhone(e.target.value) }))}
-                    className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-semibold"
+                    className="w-full text-xs bg-slate-950 border border-slate-800 rounded-xl p-2.5 outline-none focus:border-orange-500 text-white font-semibold"
                   />
                 </div>
               </div>
@@ -651,7 +651,7 @@ export function Clientes({
                     required
                     value={formData.dui}
                     inputMode="numeric" maxLength={10} onChange={(e) => setFormData(prev => ({ ...prev, dui: formatDui(e.target.value) }))}
-                    className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-mono"
+                    className="w-full text-xs bg-slate-950 border border-slate-800 rounded-xl p-2.5 outline-none focus:border-orange-500 text-white font-mono"
                   />
                 </div>
                 <div>
@@ -660,7 +660,7 @@ export function Clientes({
                     type="email"
                     value={formData.correo}
                     onChange={(e) => setFormData(prev => ({ ...prev, correo: e.target.value }))}
-                    className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-medium"
+                    className="w-full text-xs bg-slate-950 border border-slate-800 rounded-xl p-2.5 outline-none focus:border-orange-500 text-white font-medium"
                   />
                 </div>
               </div>
@@ -672,7 +672,7 @@ export function Clientes({
                     type="text"
                     value={formData.nit}
                     inputMode="numeric" maxLength={17} onChange={(e) => setFormData(prev => ({ ...prev, nit: formatNit(e.target.value) }))}
-                    className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-mono"
+                    className="w-full text-xs bg-slate-950 border border-slate-800 rounded-xl p-2.5 outline-none focus:border-orange-500 text-white font-mono"
                   />
                 </div>
                 <div>
@@ -681,7 +681,7 @@ export function Clientes({
                     type="text"
                     value={formData.nrc}
                     inputMode="numeric" maxLength={9} onChange={(e) => setFormData(prev => ({ ...prev, nrc: formatNrc(e.target.value) }))}
-                    className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-2.5 outline-none focus:border-orange-550 text-white font-mono"
+                    className="w-full text-xs bg-slate-950 border border-slate-800 rounded-xl p-2.5 outline-none focus:border-orange-500 text-white font-mono"
                   />
                 </div>
               </div>
@@ -691,7 +691,7 @@ export function Clientes({
                 <select
                   value={formData.frecuenciaVisita}
                   onChange={(e) => setFormData(prev => ({ ...prev, frecuenciaVisita: e.target.value as any }))}
-                  className="w-full text-xs bg-slate-950 border border-slate-850 text-slate-200 rounded-xl p-2.5 outline-none focus:border-orange-550 font-semibold"
+                  className="w-full text-xs bg-slate-950 border border-slate-800 text-slate-200 rounded-xl p-2.5 outline-none focus:border-orange-500 font-semibold"
                 >
                   <option value="Frecuente" className="bg-slate-950 text-white">Frecuente</option>
                   <option value="Regular" className="bg-slate-950 text-white">Regular</option>
@@ -705,7 +705,7 @@ export function Clientes({
                   value={formData.direccion}
                   rows={2}
                   onChange={(e) => setFormData(prev => ({ ...prev, direccion: e.target.value }))}
-                  className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl p-3 outline-none focus:border-orange-550 text-white font-medium"
+                  className="w-full text-xs bg-slate-950 border border-slate-800 rounded-xl p-3 outline-none focus:border-orange-500 text-white font-medium"
                 />
               </div>
 
@@ -713,13 +713,13 @@ export function Clientes({
                 <button
                   type="button"
                   onClick={() => setIsEditOpen(false)}
-                  className="text-xs font-semibold text-slate-300 bg-slate-850 hover:bg-slate-800 border border-slate-800 px-4 py-2.5 rounded-xl cursor-pointer"
+                  className="text-xs font-semibold text-slate-300 bg-slate-800 hover:bg-slate-800 border border-slate-800 px-4 py-2.5 rounded-xl cursor-pointer"
                 >
                   Cerrar
                 </button>
                 <button
                   type="submit"
-                  className="text-xs font-black text-white bg-gradient-to-r from-orange-500 to-red-655 hover:brightness-105 px-5 py-2.5 rounded-xl shadow-lg cursor-pointer uppercase tracking-wider"
+                  className="text-xs font-black text-white bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-105 px-5 py-2.5 rounded-xl shadow-lg cursor-pointer uppercase tracking-wider"
                 >
                   Guardar cambios
                 </button>
@@ -763,7 +763,7 @@ export function Clientes({
 
             <form onSubmit={handleReportSubmit} className="p-6 space-y-4">
               
-              <div className="bg-slate-950 p-4 rounded-2xl border border-slate-850 text-xs text-slate-300 space-y-1">
+              <div className="bg-slate-950 p-4 rounded-2xl border border-slate-800 text-xs text-slate-300 space-y-1">
                 <p><span className="font-bold text-slate-500">Cliente:</span> {selectedCliente.nombre}</p>
                 <p><span className="font-bold text-slate-500">Teléfono:</span> {selectedCliente.telefono}</p>
                 <p><span className="font-bold text-slate-500">DUI:</span> {selectedCliente.dui}</p>
@@ -774,7 +774,7 @@ export function Clientes({
                 <select
                   value={reportType}
                   onChange={(e) => setReportType(e.target.value)}
-                  className="w-full text-xs bg-slate-950 border border-slate-850 text-slate-200 rounded-xl p-2.5 outline-none focus:border-red-500 font-semibold"
+                  className="w-full text-xs bg-slate-950 border border-slate-800 text-slate-200 rounded-xl p-2.5 outline-none focus:border-red-500 font-semibold"
                 >
                   <option value="Mala conducta" className="bg-slate-950 text-white">Mala conducta</option>
                   <option value="Mala paga" className="bg-slate-950 text-white">Mala paga (Moroso)</option>
@@ -791,7 +791,7 @@ export function Clientes({
                   value={reportNotes}
                   onChange={(e) => setReportNotes(e.target.value)}
                   placeholder="Escribe observaciones, motivo del reporte o comportamiento en el taller..."
-                  className="w-full text-xs bg-slate-950 border border-slate-850 text-white rounded-xl p-3 outline-none focus:border-red-500"
+                  className="w-full text-xs bg-slate-950 border border-slate-800 text-white rounded-xl p-3 outline-none focus:border-red-500"
                 />
               </div>
 
@@ -799,7 +799,7 @@ export function Clientes({
                 <button
                   type="button"
                   onClick={() => setIsReportOpen(false)}
-                  className="text-xs font-semibold text-slate-300 bg-slate-850 hover:bg-slate-800 border border-slate-800 px-4 py-2.5 rounded-xl cursor-pointer"
+                  className="text-xs font-semibold text-slate-300 bg-slate-800 hover:bg-slate-800 border border-slate-800 px-4 py-2.5 rounded-xl cursor-pointer"
                 >
                   Cancelar
                 </button>

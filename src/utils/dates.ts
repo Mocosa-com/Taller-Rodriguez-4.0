@@ -19,4 +19,3 @@ export function lastMonths(count: number): { key: string; label: string }[] {
   });
 }
 
-export const currentMonthLabel = (): string => lastMonths(1)[0].label;

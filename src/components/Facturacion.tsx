@@ -28,6 +28,8 @@ interface FacturacionProps {
   ofertas: Oferta[];
   activeTurno: TurnoCaja | null;
   cashierName: string;
+  /** Descuento manual máximo (%) permitido para el usuario que factura. */
+  maxDescuento: number;
   onEmitirFactura: (fact: NuevaFactura) => Promise<Factura>;
 }
 
@@ -38,6 +40,7 @@ export function Facturacion({
   ofertas, 
   activeTurno,
   cashierName,
+  maxDescuento,
   onEmitirFactura 
 }: FacturacionProps) {
 
@@ -316,11 +319,11 @@ export function Facturacion({
               id="select-bill-client"
               value={selectedClienteId}
               onChange={(e) => setSelectedClienteId(e.target.value)}
-              className="w-full text-xs bg-slate-950 border border-slate-800 text-slate-250 rounded-xl p-3 outline-none focus:border-violet-500 transition-colors cursor-pointer font-bold"
+              className="w-full text-xs bg-slate-950 border border-slate-800 text-slate-200 rounded-xl p-3 outline-none focus:border-violet-500 transition-colors cursor-pointer font-bold"
             >
               <option value="" className="bg-slate-950 text-slate-400">-- Seleccione Cliente Propietario --</option>
               {clientes.map(cli => (
-                <option key={cli.id} value={cli.id} className="bg-slate-95s text-slate-300">
+                <option key={cli.id} value={cli.id} className="bg-slate-950 text-slate-300">
                   {cli.nombre} [{cli.dui}]
                 </option>
               ))}
@@ -336,11 +339,11 @@ export function Facturacion({
               value={selectedVehiculoId}
               onChange={(e) => setSelectedVehiculoId(e.target.value)}
               disabled={!selectedClienteId}
-              className="w-full text-xs bg-slate-950 border border-slate-800 text-slate-250 rounded-xl p-3 outline-none focus:border-violet-500 transition-colors cursor-pointer font-extrabold disabled:opacity-50"
+              className="w-full text-xs bg-slate-950 border border-slate-800 text-slate-200 rounded-xl p-3 outline-none focus:border-violet-500 transition-colors cursor-pointer font-extrabold disabled:opacity-50"
             >
               {clientVehicles.length > 0 ? (
                 clientVehicles.map(veh => (
-                  <option key={veh.id} value={veh.id} className="bg-slate-950 text-slate-205">
+                  <option key={veh.id} value={veh.id} className="bg-slate-950 text-slate-200">
                     {veh.marca} {veh.modelo} ({veh.placa})
                   </option>
                 ))
@@ -363,7 +366,7 @@ export function Facturacion({
               <select
                 value={factType}
                 onChange={(e) => setFactType(e.target.value as any)}
-                className="w-full text-xs bg-slate-950 border border-slate-800 text-slate-250 rounded-xl p-3 outline-none focus:border-violet-500 cursor-pointer font-extrabold"
+                className="w-full text-xs bg-slate-950 border border-slate-800 text-slate-200 rounded-xl p-3 outline-none focus:border-violet-500 cursor-pointer font-extrabold"
               >
                 <option value="Consumidor Final" className="bg-slate-950">Factura de Consumidor Final</option>
                 <option value="Crédito Fiscal" className="bg-slate-950" disabled={clienteManual}>Comprobante de Crédito Fiscal (CCF){clienteManual ? ' — requiere cliente registrado' : ''}</option>
@@ -376,7 +379,7 @@ export function Facturacion({
                 <select
                   value={selectedOfertaId}
                   onChange={(e) => setSelectedOfertaId(e.target.value)}
-                  className="w-full text-xs bg-slate-950 border border-slate-800 text-slate-250 rounded-xl p-3 outline-none focus:border-violet-500 cursor-pointer text-slate-300"
+                  className="w-full text-xs bg-slate-950 border border-slate-800 text-slate-200 rounded-xl p-3 outline-none focus:border-violet-500 cursor-pointer text-slate-300"
                 >
                   <option value="" className="bg-slate-950">Ninguna</option>
                   {ofertasVigentes.map(of => (
@@ -386,14 +389,15 @@ export function Facturacion({
               </div>
 
               <div className="space-y-1.5">
-                <label className="block text-[10px] font-bold uppercase text-slate-400 tracking-widest">Desc. Manual %</label>
+                <label className="block text-[10px] font-bold uppercase text-slate-400 tracking-widest" title={maxDescuento < 100 ? `Su cargo permite hasta ${maxDescuento}%` : undefined}>Desc. Manual % {maxDescuento < 100 && <span className="normal-case tracking-normal">(máx. {maxDescuento})</span>}</label>
                 <input
                   type="number"
                   min="0"
-                  max="100"
+                  max={maxDescuento}
+                  disabled={maxDescuento === 0}
                   value={customDiscount}
-                  onChange={(e) => setCustomDiscount(Math.min(100, Math.max(0, parseInt(e.target.value) || 0)))}
-                  className="w-full text-xs bg-slate-950 border border-slate-800 text-slate-250 rounded-xl p-3 outline-none focus:border-violet-500 font-mono font-bold text-center"
+                  onChange={(e) => setCustomDiscount(Math.min(maxDescuento, Math.max(0, parseInt(e.target.value) || 0)))}
+                  className="w-full text-xs bg-slate-950 border border-slate-800 text-slate-200 rounded-xl p-3 outline-none focus:border-violet-500 font-mono font-bold text-center"
                 />
               </div>
             </div>
@@ -430,7 +434,7 @@ export function Facturacion({
               return (
                 <div 
                   key={prod.id} 
-                  className={`p-3 bg-slate-950/60 rounded-xl border border-slate-850 flex items-center justify-between gap-2.5 hover:border-violet-500/40 transition-colors ${
+                  className={`p-3 bg-slate-950/60 rounded-xl border border-slate-800 flex items-center justify-between gap-2.5 hover:border-violet-500/40 transition-colors ${
                     isOutOfStock ? 'opacity-50' : ''
                   }`}
                 >
@@ -438,7 +442,7 @@ export function Facturacion({
                     <div className="text-[11px] font-black font-mono text-violet-400">{prod.sku}</div>
                     <div className="text-xs font-bold text-white truncate max-w-[150px]">{prod.nombre}</div>
                     <div className="flex items-center gap-1.5 mt-1">
-                      <span className="text-[9px] text-slate-450 uppercase font-bold tracking-wider">
+                      <span className="text-[9px] text-slate-500 uppercase font-bold tracking-wider">
                         {prod.clasificacion}
                       </span>
                       <span className={`px-1 rounded text-[8px] font-extrabold ${
@@ -504,7 +508,7 @@ export function Facturacion({
           {/* Cart items list */}
           <div className="flex-grow overflow-y-auto pr-1 my-3 space-y-2">
             {cartItems.map((item) => (
-              <div key={item.productoId} className="flex items-center justify-between p-2.5 bg-slate-950/40 border border-slate-850 rounded-xl gap-2 text-xs">
+              <div key={item.productoId} className="flex items-center justify-between p-2.5 bg-slate-950/40 border border-slate-800 rounded-xl gap-2 text-xs">
                 <div className="min-w-0 flex-1">
                   <p className="font-bold text-white truncate text-xs">{item.nombre}</p>
                   <p className="text-[9px] text-slate-400 font-mono mt-0.5">Precio unitario: ${item.precioUnitario.toFixed(2)}</p>
@@ -556,7 +560,7 @@ export function Facturacion({
           <div className="border-t border-slate-800 pt-4 space-y-3 flex-shrink-0">
             
             {/* Calculation summary stack */}
-            <div className="space-y-1 text-[11px] text-slate-400 bg-slate-950/40 p-3 rounded-xl border border-slate-850">
+            <div className="space-y-1 text-[11px] text-slate-400 bg-slate-950/40 p-3 rounded-xl border border-slate-800">
               <div className="flex justify-between">
                 <span>Total Gravado (sin IVA):</span>
                 <span className="font-mono">${baseBeforeIva.toFixed(2)}</span>

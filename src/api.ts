@@ -1,4 +1,4 @@
-import { Cliente, Factura, NuevaFactura, NuevoReporte, Oferta, Producto, Proveedor, RegistroSueldo, RegistroVacacion, ReporteTrabajador, TurnoCaja, Usuario, Vehiculo } from './types';
+import { Cliente, Factura, NuevaFactura, NuevoReporte, Oferta, Producto, Proveedor, RegistroSueldo, RegistroVacacion, ReporteTrabajador, TipoPeriodoPago, TurnoCaja, Usuario, Vehiculo } from './types';
 import { toDateOnly, toLocalDate, toLocalTime } from './utils/dates';
 
 // En producción la API vive en el mismo dominio (/api/v1); en desarrollo Vite la redirige al backend.
@@ -59,6 +59,27 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return body as T;
 }
 
+/** Descarga un archivo protegido (p. ej. una foto) con el token de sesión y lo devuelve como Blob. */
+async function requestBlob(path: string): Promise<Blob> {
+  const get = () => fetch(`${API_URL}${path}`, { credentials: 'include', headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} });
+  let response = await get();
+  if (response.status === 401 && (await refreshSession())) response = await get();
+  if (!response.ok) throw new ApiError(response.status, 'No se pudo cargar la imagen.');
+  return response.blob();
+}
+
+export interface NuevoPago { empleadoId: string; periodoMes: string; periodoTipo: TipoPeriodoPago; monto: number; detalle: string; }
+
+/** Si el servidor avisa que el precio de venta es menor al costo, pide confirmación y reintenta. */
+async function withBelowCostConfirm<T>(send: (confirmBelowCost?: boolean) => Promise<T>): Promise<T> {
+  try {
+    return await send();
+  } catch (error) {
+    if (error instanceof ApiError && error.status === 422 && /menor al costo/i.test(error.message) && window.confirm(`${error.message}\n\n¿Desea guardarlo de todas formas?`)) return send(true);
+    throw error;
+  }
+}
+
 const json = (method: string, data?: unknown): RequestInit => ({ method, body: data === undefined ? undefined : JSON.stringify(data) });
 const blankToNull = (value?: string | null) => (value && value.trim() ? value.trim() : null);
 
@@ -73,7 +94,7 @@ const vacationMap: Record<string, RegistroVacacion['estado']> = { PENDIENTE: 'Pe
 const vacationToApi: Record<RegistroVacacion['estado'], string> = { 'Pendiente': 'PENDIENTE', 'Aprobado': 'APROBADO', 'Gozado': 'GOZADO', 'Rechazado': 'RECHAZADO' };
 
 export function mapUser(value: any): Usuario {
-  return { id: value.id, nombre: value.name, dui: value.dui ?? '', telefono: value.phone ?? '', correo: value.email || '', cargo: roleMap[value.role] || 'Recepcionista', sueldoBase: Number(value.baseSalary || 0), porcentajeGanancia: Number(value.commissionPercent || 0) || undefined, fechaContratacion: toDateOnly(value.hiredAt), tieneLicencia: Boolean(value.hasLicense), avatarUrl: value.avatarUrl || undefined };
+  return { id: value.id, nombre: value.name, dui: value.dui ?? '', telefono: value.phone ?? '', correo: value.email || '', cargo: roleMap[value.role] || 'Recepcionista', sueldoBase: Number(value.baseSalary || 0), porcentajeGanancia: Number(value.commissionPercent || 0) || undefined, fechaContratacion: toDateOnly(value.hiredAt), tieneLicencia: Boolean(value.hasLicense), avatarUrl: value.avatarUrl || undefined, frecuenciaPago: value.payFrequency === 'QUINCENAL' ? 'Quincenal' : 'Mensual', maxDescuento: value.maxDiscountPercent == null ? undefined : Number(value.maxDiscountPercent) };
 }
 export function mapCustomer(value: any): Cliente {
   return { id: value.id, nombre: value.name, telefono: value.phone, dui: value.dui || '', correo: value.email || '', nit: value.nit || '', nrc: value.nrc || '', frecuenciaVisita: frequencyMap[value.visitFrequency] || 'Regular', direccion: value.address || '', activo: value.active };
@@ -84,6 +105,7 @@ export function mapVehicle(value: any): Vehiculo {
     fechaIngreso: toLocalDate(value.intakeAt), fechaSalida: toDateOnly(value.estimatedExitOn) || undefined, fechaEntrega: toLocalDate(value.deliveredAt) || undefined, diagnostico: value.diagnosis || '', clienteId: value.customerId, empleadoId: value.assignedMechanicId || undefined,
     fotoUrl: value.photoUrl || undefined, tarjetaUrlFront: value.registrationFrontUrl || undefined, tarjetaUrlBack: value.registrationBackUrl || undefined,
     trabajosRealizados: (value.workOrders || []).flatMap((order: any) => (order.tasks || []).map((task: any) => ({ id: task.id, descripcion: task.description }))),
+    fotos: (value.photos || []).map((photo: any) => ({ id: photo.id, descripcion: photo.description || '', fecha: toLocalDate(photo.createdAt), subidaPor: photo.uploadedBy?.name || '', subidaPorId: photo.uploadedBy?.id || '' })),
   };
 }
 export function mapProduct(value: any): Producto {
@@ -102,7 +124,7 @@ export function mapInvoice(value: any): Factura {
   return {
     id: value.id, codigo: value.code, clienteId: value.customerId, clienteNombre: value.customerName || value.customer?.name || '', vehiculoId: value.vehicleId || undefined, vehiculoPlaca: value.vehicle ? value.vehicle.plate || 'En trámite' : undefined, turnoId: value.shiftId,
     tipo: value.type === 'CREDITO_FISCAL' ? 'Crédito Fiscal' : 'Consumidor Final', subtotal: Number(value.subtotal || 0), baseGravable: Number(value.taxableBase || 0), impuesto: Number(value.tax || 0), total: Number(value.total || 0),
-    fecha: toLocalDate(value.issuedAt), emitidaPor: value.issuedBy?.name || '',
+    fecha: toLocalDate(value.issuedAt), emitidaEn: value.issuedAt, emitidaPor: value.issuedBy?.name || '',
     items: (value.items || []).map((item: any) => ({ productoId: item.productId, nombre: item.description, tipo: item.itemType === 'SERVICIO' ? 'Servicio' : 'Producto', cantidad: Number(item.quantity), precioUnitario: Number(item.unitPrice) })),
     ofertaId: value.offerId || undefined, descuento: Number(value.discount || 0), estado: value.status === 'ANULADA' ? 'Anulada' : 'Activa',
   };
@@ -112,7 +134,7 @@ export function mapReport(value: any): ReporteTrabajador {
 }
 export function mapPayment(value: any): RegistroSueldo {
   return {
-    id: value.id, empleadoId: value.employeeId, monto: Number(value.amount), mes: value.period, porcentaje: Number(value.commissionPercent || 0), fechaPago: toLocalDate(value.paidAt), detalle: value.detail || '', registradoPor: value.paidBy?.name || '',
+    id: value.id, empleadoId: value.employeeId, monto: Number(value.amount), mes: value.period, periodoMes: value.periodMonth || undefined, periodoTipo: value.periodType || 'MENSUAL', porcentaje: Number(value.commissionPercent || 0), fechaPago: toLocalDate(value.paidAt), detalle: value.detail || '', registradoPor: value.paidBy?.name || '',
     anulado: Boolean(value.annulledAt), motivoAnulacion: value.annulReason || undefined, anuladoPor: value.annulledBy?.name || undefined, fechaAnulacion: value.annulledAt ? toLocalDate(value.annulledAt) : undefined,
   };
 }
@@ -121,9 +143,9 @@ export function mapVacation(value: any): RegistroVacacion {
 }
 
 const offerBody = (value: Omit<Oferta, 'id'>) => ({ name: value.nombre, description: value.descripcion, discountPercent: value.porcentajeDescuento, productId: value.idProducto || null, startsAt: value.fechaInicio, endsAt: value.fechaFin });
-const userBody = (value: Usuario) => ({ name: value.nombre, dui: value.dui, phone: value.telefono, email: blankToNull(value.correo), role: roleToApi[value.cargo], baseSalary: value.sueldoBase, commissionPercent: value.porcentajeGanancia || 0, hiredAt: value.fechaContratacion, hasLicense: value.tieneLicencia, avatarUrl: blankToNull(value.avatarUrl) });
+const userBody = (value: Usuario) => ({ name: value.nombre, dui: value.dui, phone: value.telefono, email: blankToNull(value.correo), role: roleToApi[value.cargo], baseSalary: value.sueldoBase, commissionPercent: value.porcentajeGanancia || 0, hiredAt: value.fechaContratacion, hasLicense: value.tieneLicencia, avatarUrl: blankToNull(value.avatarUrl), payFrequency: value.frecuenciaPago === 'Quincenal' ? 'QUINCENAL' : 'MENSUAL' });
 const customerBody = (value: Omit<Cliente, 'id'>) => ({ name: value.nombre, phone: value.telefono, dui: blankToNull(value.dui), email: blankToNull(value.correo), nit: blankToNull(value.nit), nrc: blankToNull(value.nrc), address: value.direccion || '', visitFrequency: frequencyToApi[value.frecuenciaVisita] });
-const vehicleBody = (value: Omit<Vehiculo, 'id' | 'trabajosRealizados'>) => ({ customerId: value.clienteId, plate: blankToNull(value.placa), make: value.marca, model: value.modelo, modelYear: value.año, diagnosis: value.diagnostico, assignedMechanicId: blankToNull(value.empleadoId), status: statusToApi[value.estado], intakeAt: value.fechaIngreso || undefined, estimatedExitOn: value.fechaSalida || null });
+const vehicleBody = (value: Omit<Vehiculo, 'id' | 'trabajosRealizados' | 'fotos'>) => ({ customerId: value.clienteId, plate: blankToNull(value.placa), make: value.marca, model: value.modelo, modelYear: value.año, diagnosis: value.diagnostico, assignedMechanicId: blankToNull(value.empleadoId), status: statusToApi[value.estado], intakeAt: value.fechaIngreso || undefined, estimatedExitOn: value.fechaSalida || null });
 const productBody = (value: Omit<Producto, 'id'>) => ({ sku: value.sku, name: value.nombre, type: value.tipo === 'Servicio' ? 'SERVICIO' : 'PRODUCTO', purchasePrice: value.compra, salePrice: value.venta, minimumStock: value.stockMinimo || 0, maximumStock: value.stockMaximo || 0, classification: value.clasificacion, supplierId: blankToNull(value.proveedorId), description: value.descripcion || '' });
 const supplierBody = (value: Omit<Proveedor, 'id'>) => ({ name: value.nombre, phone: value.telefono || '', location: value.locacion || '', email: blankToNull(value.correo), supplierType: value.tipo === 'Internacional' ? 'INTERNACIONAL' : 'NACIONAL', country: blankToNull(value.pais) });
 
@@ -155,19 +177,23 @@ export const api = {
 
   // Vehículos
   vehicles: async () => (await request<any[]>('/vehicles')).map(mapVehicle),
-  createVehicle: async (value: Omit<Vehiculo, 'id' | 'trabajosRealizados'>) => mapVehicle(await request<any>('/vehicles', json('POST', vehicleBody(value)))),
+  createVehicle: async (value: Omit<Vehiculo, 'id' | 'trabajosRealizados' | 'fotos'>) => mapVehicle(await request<any>('/vehicles', json('POST', vehicleBody(value)))),
   /** La fecha de ingreso solo se envía si el usuario la cambió, para no alterar la hora original. */
   updateVehicle: async (value: Vehiculo, intakeChanged = false) => { const { intakeAt, ...body } = vehicleBody(value); return mapVehicle(await request<any>(`/vehicles/${value.id}`, json('PATCH', intakeChanged ? { ...body, intakeAt } : body))); },
   /** Cambio de estado/diagnóstico: lo único que puede tocar un mecánico. */
   deleteVehicle: (id: string) => request<void>(`/vehicles/${id}`, { method: 'DELETE' }),
   updateVehicleWork: async (id: string, estado: Vehiculo['estado'], diagnostico?: string) => mapVehicle(await request<any>(`/vehicles/${id}`, json('PATCH', { status: statusToApi[estado], ...(diagnostico === undefined ? {} : { diagnosis: diagnostico }) }))),
+  addVehiclePhoto: async (id: string, dataBase64: string, descripcion: string) => mapVehicle(await request<any>(`/vehicles/${id}/photos`, json('POST', { data: dataBase64, description: descripcion }))),
+  describeVehiclePhoto: async (id: string, photoId: string, descripcion: string) => mapVehicle(await request<any>(`/vehicles/${id}/photos/${photoId}`, json('PATCH', { description: descripcion }))),
+  removeVehiclePhoto: async (id: string, photoId: string) => mapVehicle(await request<any>(`/vehicles/${id}/photos/${photoId}`, { method: 'DELETE' })),
+  vehiclePhotoBlob: (id: string, photoId: string) => requestBlob(`/vehicles/${id}/photos/${photoId}`),
   addVehicleTask: async (id: string, description: string) => mapVehicle(await request<any>(`/vehicles/${id}/tasks`, json('POST', { description }))),
   removeVehicleTask: async (id: string, taskId: string) => mapVehicle(await request<any>(`/vehicles/${id}/tasks/${taskId}`, { method: 'DELETE' })),
 
   // Inventario
   products: async () => (await request<any[]>('/products')).map(mapProduct),
-  createProduct: async (value: Omit<Producto, 'id'>) => mapProduct(await request<any>('/products', json('POST', { ...productBody(value), initialStock: value.tipo === 'Producto' ? value.stock || 0 : 0 }))),
-  updateProduct: async (value: Producto) => mapProduct(await request<any>(`/products/${value.id}`, json('PATCH', productBody(value)))),
+  createProduct: (value: Omit<Producto, 'id'>) => withBelowCostConfirm((confirmBelowCost) => request<any>('/products', json('POST', { ...productBody(value), initialStock: value.tipo === 'Producto' ? value.stock || 0 : 0, confirmBelowCost }))).then(mapProduct),
+  updateProduct: (value: Producto) => withBelowCostConfirm((confirmBelowCost) => request<any>(`/products/${value.id}`, json('PATCH', { ...productBody(value), confirmBelowCost }))).then(mapProduct),
   deleteProduct: (id: string) => request<void>(`/products/${id}`, { method: 'DELETE' }),
   adjustStock: async (id: string, quantity: number, reason: string) => mapProduct(await request<any>(`/products/${id}/stock-adjustments`, json('POST', { quantity, reason }))),
 
@@ -191,7 +217,10 @@ export const api = {
   closeShift: async (id: string, countedAmount: number, notes?: string) => mapShift(await request<any>(`/cash/shifts/${id}/close`, json('POST', { countedAmount, notes }))),
 
   // Facturación
-  invoices: async (from?: string) => (await request<any[]>(`/invoices${from ? `?from=${encodeURIComponent(from)}` : ''}`)).map(mapInvoice),
+  invoices: async (from?: string, to?: string) => {
+    const query = new URLSearchParams({ ...(from ? { from } : {}), ...(to ? { to } : {}) }).toString();
+    return (await request<any[]>(`/invoices${query ? `?${query}` : ''}`)).map(mapInvoice);
+  },
   createInvoice: async (value: NuevaFactura) => mapInvoice(await request<any>('/invoices', json('POST', {
     customerId: value.clienteId || undefined, customerName: value.clienteId ? undefined : value.clienteNombre?.trim(), vehicleId: value.vehiculoId || undefined, type: value.tipo === 'Crédito Fiscal' ? 'CREDITO_FISCAL' : 'CONSUMIDOR_FINAL',
     offerId: value.ofertaId || undefined, manualDiscountPercent: value.ofertaId ? undefined : value.descuentoManual || undefined,
@@ -204,8 +233,8 @@ export const api = {
   createReport: async (value: NuevoReporte) => mapReport(await request<any>('/reports', json('POST', { employeeId: value.empleadoId, customerId: value.clienteId, type: value.tipo, summary: value.resumen, notes: value.notas }))),
   deleteReport: (id: string) => request<void>(`/reports/${id}`, { method: 'DELETE' }),
   salaryPayments: async () => (await request<any[]>('/salary-payments')).map(mapPayment),
-  createSalaryPayment: async (value: { empleadoId: string; mes: string; monto: number; detalle: string }) => mapPayment(await request<any>('/salary-payments', json('POST', { employeeId: value.empleadoId, period: value.mes, amount: value.monto, detail: value.detalle }))),
-  updateSalaryPayment: async (id: string, value: { mes: string; monto: number; detalle: string }) => mapPayment(await request<any>(`/salary-payments/${id}`, json('PATCH', { period: value.mes, amount: value.monto, detail: value.detalle }))),
+  createSalaryPayment: async (value: NuevoPago) => mapPayment(await request<any>('/salary-payments', json('POST', { employeeId: value.empleadoId, periodMonth: value.periodoMes, periodType: value.periodoTipo, amount: value.monto, detail: value.detalle }))),
+  updateSalaryPayment: async (id: string, value: Omit<NuevoPago, 'empleadoId'>) => mapPayment(await request<any>(`/salary-payments/${id}`, json('PATCH', { periodMonth: value.periodoMes, periodType: value.periodoTipo, amount: value.monto, detail: value.detalle }))),
   annulSalaryPayment: async (id: string, reason: string) => mapPayment(await request<any>(`/salary-payments/${id}/annul`, json('POST', { reason }))),
   vacations: async () => (await request<any[]>('/vacations')).map(mapVacation),
   createVacation: async (value: Omit<RegistroVacacion, 'id' | 'empleadoNombre' | 'totalDias'>) => mapVacation(await request<any>('/vacations', json('POST', { employeeId: value.empleadoId, startsOn: value.fechaInicio, endsOn: value.fechaFin, type: value.tipo, status: vacationToApi[value.estado], comments: value.comentarios }))),

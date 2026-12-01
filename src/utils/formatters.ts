@@ -45,3 +45,6 @@ export function clampPercent(value: string): number {
   if (Number.isNaN(parsed)) return 0;
   return Math.round(Math.min(100, Math.max(0, parsed)) * 100) / 100;
 }
+
+/** Muestra al usuario el mensaje de error de una operación fallida. */
+export const notifyError = (error: unknown) => alert(error instanceof Error ? error.message : 'No se pudo completar la operación.');

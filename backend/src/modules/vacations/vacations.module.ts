@@ -1,10 +1,11 @@
-import { BadRequestException, Body, Controller, Delete, Get, HttpCode, Injectable, Module, NotFoundException, Param, Patch, Post, UnprocessableEntityException } from '@nestjs/common';
+import { BadRequestException, Body, ConflictException, Controller, Delete, Get, HttpCode, Injectable, Module, NotFoundException, Param, Patch, Post, UnprocessableEntityException } from '@nestjs/common';
 import { IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { Prisma } from '@prisma/client';
 import { AuditService } from '../../common/audit/audit.service';
 import { CurrentUser, Roles } from '../../common/auth/auth.decorator';
 import { AuthUser, ROLE_GROUPS } from '../../common/auth/auth.types';
 import { PrismaService } from '../../common/database/prisma.service';
-import { inclusiveDays, parseDateOnly } from '../../common/utils/dates';
+import { dateOnly, inclusiveDays, parseDateOnly } from '../../common/utils/dates';
 import { UuidParamPipe } from '../../common/utils/uuid-param.pipe';
 import { IsDateOnly, IsUuid, Trim } from '../../common/utils/validation';
 
@@ -36,9 +37,12 @@ export class VacationsService {
     const employee = await this.prisma.user.findUnique({ where: { id: dto.employeeId }, select: { active: true } });
     if (!employee?.active) throw new UnprocessableEntityException('Empleado no encontrado.');
     const status = dto.status ?? 'PENDIENTE';
-    const vacation = await this.prisma.vacation.create({
+    const vacation = await this.prisma.$transaction(async (tx) => {
+      if (status !== 'RECHAZADO') await this.assertNoOverlap(tx, dto.employeeId, startsOn, endsOn);
+      return tx.vacation.create({
       data: { employeeId: dto.employeeId, startsOn, endsOn, type: dto.type, status, comments: dto.comments ?? '', totalDays, approvedById: status === 'APROBADO' ? actor.id : null },
       include: { employee: { select: { id: true, name: true } } },
+      });
     });
     await this.audit.log({ actorId: actor.id, action: 'VACACION_REGISTRADA', entity: 'Vacation', entityId: vacation.id, after: { employeeId: dto.employeeId, totalDays, status } });
     return vacation;
@@ -46,6 +50,8 @@ export class VacationsService {
 
   async setStatus(actor: AuthUser, id: string, status: VacationStatus) {
     const before = await this.find(id);
+    // Reactivar una solicitud rechazada vuelve a ocupar esas fechas: se valida que sigan libres.
+    if (before.status === 'RECHAZADO' && status !== 'RECHAZADO') await this.prisma.$transaction((tx) => this.assertNoOverlap(tx, before.employeeId, before.startsOn, before.endsOn, id));
     const vacation = await this.prisma.vacation.update({ where: { id }, data: { status, approvedById: status === 'APROBADO' ? actor.id : before.approvedById }, include: { employee: { select: { id: true, name: true } } } });
     await this.audit.log({ actorId: actor.id, action: 'VACACION_ESTADO', entity: 'Vacation', entityId: id, before: { status: before.status }, after: { status } });
     return vacation;
@@ -55,6 +61,13 @@ export class VacationsService {
     const before = await this.find(id);
     await this.prisma.vacation.delete({ where: { id } });
     await this.audit.log({ actorId: actor.id, action: 'VACACION_ELIMINADA', entity: 'Vacation', entityId: id, before: { employeeId: before.employeeId, startsOn: before.startsOn, endsOn: before.endsOn, status: before.status } });
+  }
+
+  /** Un empleado no puede tener dos periodos (no rechazados) que se crucen. */
+  private async assertNoOverlap(tx: Prisma.TransactionClient, employeeId: string, startsOn: Date, endsOn: Date, exceptId?: string) {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${'vacation:' + employeeId}))`;
+    const clash = await tx.vacation.findFirst({ where: { employeeId, status: { not: 'RECHAZADO' }, startsOn: { lte: endsOn }, endsOn: { gte: startsOn }, ...(exceptId ? { id: { not: exceptId } } : {}) } });
+    if (clash) throw new ConflictException(`El empleado ya tiene ${clash.type.toLowerCase()} del ${dateOnly(clash.startsOn)} al ${dateOnly(clash.endsOn)} que se cruza con esas fechas.`);
   }
 
   private async find(id: string) {

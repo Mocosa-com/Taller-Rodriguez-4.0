@@ -130,7 +130,7 @@ export function PerfilEditar({ currentUser, onUpdateProfile, onChangePassword, o
         {!isEditing ? (
           /* View mode information */
           <div className="space-y-4">
-            <div className="bg-slate-950/60 p-4 rounded-2xl space-y-3 border border-slate-800 text-xs font-semibold text-slate-300 divide-y divide-slate-850/60">
+            <div className="bg-slate-950/60 p-4 rounded-2xl space-y-3 border border-slate-800 text-xs font-semibold text-slate-300 divide-y divide-slate-800/60">
               <div className="flex justify-between items-center py-1">
                 <span className="text-slate-500 flex items-center gap-1.5">
                   <Briefcase className="w-3.5 h-3.5 text-slate-500" /> Cargo:
@@ -275,7 +275,7 @@ export function PerfilEditar({ currentUser, onUpdateProfile, onChangePassword, o
                   resetForm();
                   setIsEditing(false);
                 }}
-                className="flex-1 py-3 text-center text-slate-300 bg-slate-850 hover:bg-slate-800 border border-slate-800 font-semibold rounded-xl"
+                className="flex-1 py-3 text-center text-slate-300 bg-slate-800 hover:bg-slate-800 border border-slate-800 font-semibold rounded-xl"
               >
                 Cancelar
               </button>
@@ -296,7 +296,7 @@ export function PerfilEditar({ currentUser, onUpdateProfile, onChangePassword, o
           <button
             type="button"
             onClick={onLogout}
-            className="w-full flex items-center justify-center gap-2 bg-slate-950 hover:bg-red-500/10 border border-slate-850 hover:border-red-500/20 text-red-400 font-bold text-xs py-3 rounded-xl transition-all cursor-pointer uppercase tracking-wider"
+            className="w-full flex items-center justify-center gap-2 bg-slate-950 hover:bg-red-500/10 border border-slate-800 hover:border-red-500/20 text-red-400 font-bold text-xs py-3 rounded-xl transition-all cursor-pointer uppercase tracking-wider"
           >
             <LogOut className="w-4 h-4 text-red-500" />
             Cerrar sesión activa

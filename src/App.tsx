@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import {
   Sidebar,
   type ActiveView,
@@ -30,7 +30,7 @@ import {
   RegistroSueldo,
   RegistroVacacion
 } from './types';
-import { api } from './api';
+import { type NuevoPago, api } from './api';
 import { useAuthController } from './controllers/useAuthController';
 import { canView, isFrontDesk, isManagement } from './utils/permissions';
 import { lastMonths } from './utils/dates';
@@ -41,7 +41,7 @@ import {
   RotateCw
 } from 'lucide-react';
 
-const notifyError = (error: unknown) => alert(error instanceof Error ? error.message : 'No se pudo completar la operación.');
+import { notifyError } from './utils/formatters';
 
 /** Ejecuta una acción contra la API; muestra el error al usuario y devuelve si tuvo éxito. */
 async function act(action: () => Promise<unknown>): Promise<boolean> {
@@ -134,7 +134,7 @@ export default function App() {
   };
 
   // A. Vehículos
-  const handleAddVehiculo = (v: Omit<Vehiculo, 'id' | 'trabajosRealizados'>) => act(async () => {
+  const handleAddVehiculo = (v: Omit<Vehiculo, 'id' | 'trabajosRealizados' | 'fotos'>) => act(async () => {
     const created = await api.createVehicle(v);
     setVehiculos(prev => [created, ...prev]);
   });
@@ -326,12 +326,12 @@ export default function App() {
     setReportes(prev => prev.filter(r => r.id !== id));
   });
 
-  const handleRegistrarPago = (pago: { empleadoId: string; mes: string; monto: number; detalle: string }) => act(async () => {
+  const handleRegistrarPago = (pago: NuevoPago) => act(async () => {
     const created = await api.createSalaryPayment(pago);
     setPagosSueldos(prev => [created, ...prev]);
   });
 
-  const handleEditarPago = (id: string, pago: { mes: string; monto: number; detalle: string }) => act(async () => {
+  const handleEditarPago = (id: string, pago: Omit<NuevoPago, 'empleadoId'>) => act(async () => {
     const saved = await api.updateSalaryPayment(id, pago);
     setPagosSueldos(prev => replaceById(prev, saved));
   });
@@ -409,6 +409,7 @@ export default function App() {
             onAddTrabajo={handleAddTrabajo}
             onRemoveTrabajo={handleRemoveTrabajo}
             onAddClienteRapido={handleAddClienteRapido}
+            onVehiculoActualizado={(v) => setVehiculos(prev => replaceById(prev, v))}
           />
         );
       case 'caja':
@@ -446,6 +447,7 @@ export default function App() {
             ofertas={ofertas}
             activeTurno={activeTurno}
             cashierName={currentUser.nombre}
+            maxDescuento={currentUser.maxDescuento ?? (management ? 100 : 0)}
             onEmitirFactura={handleEmitirFactura}
           />
         );
@@ -637,7 +639,7 @@ export default function App() {
           <div className="flex items-center gap-2">
             <button
               onClick={() => setIsMobileMenuOpen(true)}
-              className="p-2 text-slate-300 hover:text-white bg-slate-950 hover:bg-slate-850 rounded-xl border border-slate-800 transition-all cursor-pointer"
+              className="p-2 text-slate-300 hover:text-white bg-slate-950 hover:bg-slate-800 rounded-xl border border-slate-800 transition-all cursor-pointer"
               title="Abrir menú"
             >
               <Menu className="w-5 h-5" />
@@ -659,7 +661,7 @@ export default function App() {
 
           <div
             onClick={() => setCurrentPage('perfil')}
-            className="flex items-center gap-2 cursor-pointer bg-slate-950 p-1.5 px-3 rounded-full border border-slate-850 hover:border-violet-500 transition-colors"
+            className="flex items-center gap-2 cursor-pointer bg-slate-950 p-1.5 px-3 rounded-full border border-slate-800 hover:border-violet-500 transition-colors"
           >
             <img
               src={currentUser.avatarUrl || 'https://images.unsplash.com/photo-1535713875002-d1d0cf377fde?auto=format&fit=crop&q=80&w=150'}
@@ -672,7 +674,11 @@ export default function App() {
         </div>
 
         <main className="p-4 md:p-6 lg:p-8 flex-1 space-y-6 max-w-7xl w-full mx-auto animate-in fade-in duration-300">
-          {dataState === 'ready' && renderMainContent()}
+          {dataState === 'ready' && (
+            <Suspense fallback={<div className="flex justify-center py-16 text-xs font-semibold text-slate-500">Cargando módulo…</div>}>
+              {renderMainContent()}
+            </Suspense>
+          )}
           {(dataState === 'loading' || dataState === 'idle') && (
             <div className="flex items-center justify-center gap-2 py-24 text-xs text-slate-400">
               <Loader2 className="w-4 h-4 animate-spin" /> Cargando información del taller...

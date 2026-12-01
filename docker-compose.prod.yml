@@ -44,6 +44,7 @@ services:
       COOKIE_SECURE: ${COOKIE_SECURE:-true}
       TRUST_PROXY: "1"
       IVA_RATE: ${IVA_RATE:-0.13}
+      MAX_FRONTDESK_DISCOUNT_PERCENT: ${MAX_FRONTDESK_DISCOUNT_PERCENT:-15}
       APP_TIMEZONE: ${APP_TIMEZONE:-America/El_Salvador}
       SWAGGER_ENABLED: "false"
     networks: [backend]

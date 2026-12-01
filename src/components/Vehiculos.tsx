@@ -20,6 +20,7 @@ import {
   PlusCircle,
   FileSpreadsheet
 } from 'lucide-react';
+import { VehiculoFotos } from './VehiculoFotos';
 import { useMarcasController } from '../controllers/useMarcasController';
 import { ModeloInput } from './ModeloInput';
 import { DUI_PATTERN, PHONE_HINT, PHONE_PATTERN, formatDui, formatPhone } from '../utils/formatters';
@@ -31,13 +32,14 @@ interface VehiculosProps {
   clientes: Cliente[];
   empleados: Usuario[];
   currentUser: Usuario;
-  onAddVehiculo: (v: Omit<Vehiculo, 'id' | 'trabajosRealizados'>) => Promise<boolean>;
+  onAddVehiculo: (v: Omit<Vehiculo, 'id' | 'trabajosRealizados' | 'fotos'>) => Promise<boolean>;
   onUpdateVehiculo: (v: Vehiculo, intakeChanged?: boolean) => Promise<boolean>;
   onChangeEstado: (id: string, estado: Vehiculo['estado']) => Promise<boolean>;
   onDeleteVehiculo: (id: string) => Promise<boolean>;
   onAddTrabajo: (id: string, descripcion: string) => Promise<Vehiculo | undefined>;
   onRemoveTrabajo: (id: string, trabajoId: string) => Promise<Vehiculo | undefined>;
   onAddClienteRapido: (c: { nombre: string; telefono: string; dui: string; correo: string }) => Promise<string | undefined>;
+  onVehiculoActualizado: (v: Vehiculo) => void;
 }
 
 /** Placa en mayúsculas; "pendiente"/"en trámite" o vacío se guardan como sin placa. */
@@ -57,7 +59,8 @@ export function Vehiculos({
   onDeleteVehiculo,
   onAddTrabajo,
   onRemoveTrabajo,
-  onAddClienteRapido
+  onAddClienteRapido,
+  onVehiculoActualizado
 }: VehiculosProps) {
   const canRegister = isFrontDesk(currentUser);
   const canDelete = isManagement(currentUser);
@@ -86,10 +89,7 @@ export function Vehiculos({
     estado: 'En revisión' as 'En revisión' | 'En espera' | 'Entregado',
     fechaIngreso: todayLocal(),
     fechaSalida: '',
-    diagnostico: '',
-    fotoUrl: 'https://images.unsplash.com/photo-1542282088-fe8426682b8f?auto=format&fit=crop&q=80&w=400',
-    tarjetaUrlFront: 'https://images.unsplash.com/photo-1554415707-6e8cfc93fe23?auto=format&fit=crop&q=80&w=400',
-    tarjetaUrlBack: 'https://images.unsplash.com/photo-1554415707-6e8cfc93fe23?auto=format&fit=crop&q=80&w=400'
+    diagnostico: ''
   });
 
   // Catálogo de marcas (API NHTSA vPIC + respaldo local) y validación
@@ -171,10 +171,7 @@ export function Vehiculos({
       estado: 'En revisión',
       fechaIngreso: todayLocal(),
       fechaSalida: '',
-      diagnostico: '',
-      fotoUrl: 'https://images.unsplash.com/photo-1542282088-fe8426682b8f?auto=format&fit=crop&q=80&w=400',
-      tarjetaUrlFront: 'https://images.unsplash.com/photo-1554415707-6e8cfc93fe23?auto=format&fit=crop&q=80&w=400',
-      tarjetaUrlBack: 'https://images.unsplash.com/photo-1554415707-6e8cfc93fe23?auto=format&fit=crop&q=80&w=400'
+      diagnostico: ''
     });
     setMarcaError(null);
     setIsAddModalOpen(true);
@@ -193,16 +190,19 @@ export function Vehiculos({
       estado: veh.estado,
       fechaIngreso: veh.fechaIngreso,
       fechaSalida: veh.fechaSalida || '',
-      diagnostico: veh.diagnostico,
-      fotoUrl: veh.fotoUrl || 'https://images.unsplash.com/photo-1542282088-fe8426682b8f?auto=format&fit=crop&q=80&w=400',
-      tarjetaUrlFront: veh.tarjetaUrlFront || 'https://images.unsplash.com/photo-1554415707-6e8cfc93fe23?auto=format&fit=crop&q=80&w=400',
-      tarjetaUrlBack: veh.tarjetaUrlBack || 'https://images.unsplash.com/photo-1554415707-6e8cfc93fe23?auto=format&fit=crop&q=80&w=400'
+      diagnostico: veh.diagnostico
     });
     setNewCompletedJob('');
     setIsEditModalOpen(true);
   };
 
   // Handle open View Details
+  // Las fotos se guardan al instante: se refleja el cambio en el modal abierto y en la lista.
+  const handleFotosActualizadas = (veh: Vehiculo) => {
+    setSelectedVehiculo(veh);
+    onVehiculoActualizado(veh);
+  };
+
   const handleOpenViewModal = (veh: Vehiculo) => {
     setSelectedVehiculo(veh);
     setIsViewModalOpen(true);
@@ -345,7 +345,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
         </div>
 
         {/* Page 3 Toggle: "Cambiar a entregados" Switch component */}
-        <div className="flex items-center gap-3 bg-slate-950/60 border border-slate-850 p-2 rounded-xl">
+        <div className="flex items-center gap-3 bg-slate-950/60 border border-slate-800 p-2 rounded-xl">
           <span className="text-xs font-semibold text-slate-300">
             {showDelivered ? 'Mostrando Entregados (Historial)' : 'Mostrando en Taller (Activos)'}
           </span>
@@ -373,7 +373,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Buscar por placa, modelo, marca o cliente..."
-            className="w-full text-xs bg-slate-950 border border-slate-850 rounded-xl py-2.5 pl-10 pr-4 text-white focus:border-orange-500 outline-none"
+            className="w-full text-xs bg-slate-950 border border-slate-800 rounded-xl py-2.5 pl-10 pr-4 text-white focus:border-orange-500 outline-none"
           />
         </div>
 
@@ -385,7 +385,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
             id="status-filter-vehículos"
             value={statusFilter}
             onChange={(e) => setStatusFilter(e.target.value)}
-            className="text-xs bg-slate-950 text-slate-200 border border-slate-850 rounded-xl py-2 px-3 outline-none cursor-pointer font-semibold"
+            className="text-xs bg-slate-950 text-slate-200 border border-slate-800 rounded-xl py-2 px-3 outline-none cursor-pointer font-semibold"
           >
             <option value="todos" className="bg-slate-950 text-white">Todos los Estados</option>
             <option value="En revisión" className="bg-slate-950 text-white">En revisión</option>
@@ -428,7 +428,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                   <span className={`px-2.5 py-1 rounded-md font-mono font-bold border text-[10px] flex-shrink-0 ${
                     !v.placa
                       ? 'bg-amber-500/10 border-amber-500/25 text-amber-400'
-                      : 'bg-slate-950 border-slate-850 text-slate-300'
+                      : 'bg-slate-950 border-slate-800 text-slate-300'
                   }`}>
                     {v.placa || 'En trámite'}
                   </span>
@@ -441,10 +441,10 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                   </div>
                   <span className={`px-2.5 py-1 rounded-full font-bold text-[10px] inline-flex items-center gap-1 border ${
                     v.estado === 'En revisión'
-                      ? 'bg-amber-505/10 text-amber-400 border-amber-500/20'
+                      ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
                       : v.estado === 'En espera'
-                      ? 'bg-blue-505/10 text-blue-400 border-blue-500/20'
-                      : 'bg-emerald-505/10 text-emerald-400 border-emerald-500/20'
+                      ? 'bg-blue-500/10 text-blue-400 border-blue-500/20'
+                      : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
                   }`}>
                     <Wrench className="w-3 h-3" />
                     {v.estado}
@@ -459,14 +459,14 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                 <div className="flex items-center justify-end gap-1.5 pt-1">
                   <button
                     onClick={() => handleOpenViewModal(v)}
-                    className="p-2 text-indigo-400 bg-slate-950 hover:bg-indigo-500/20 border border-slate-850 hover:border-indigo-500 rounded-xl transition-all cursor-pointer"
+                    className="p-2 text-indigo-400 bg-slate-950 hover:bg-indigo-500/20 border border-slate-800 hover:border-indigo-500 rounded-xl transition-all cursor-pointer"
                     title="Visualizar Diagnóstico"
                   >
                     <Eye className="w-3.5 h-3.5" />
                   </button>
                   <button
                     onClick={() => handleOpenEditModal(v)}
-                    className="p-2 text-orange-400 bg-slate-950 hover:bg-orange-500/20 border border-slate-850 hover:border-orange-500 rounded-xl transition-all cursor-pointer"
+                    className="p-2 text-orange-400 bg-slate-950 hover:bg-orange-500/20 border border-slate-800 hover:border-orange-500 rounded-xl transition-all cursor-pointer"
                     title="Editar Trabajos"
                   >
                     <Edit3 className="w-3.5 h-3.5" />
@@ -474,7 +474,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                   {v.estado !== 'Entregado' && v.estado !== 'En revisión' && (
                     <button
                       onClick={() => void onChangeEstado(v.id, 'En revisión')}
-                      className="p-2 text-amber-500 bg-slate-950 hover:bg-amber-500/20 border border-slate-850 hover:border-amber-500 rounded-xl transition-all cursor-pointer"
+                      className="p-2 text-amber-500 bg-slate-950 hover:bg-amber-500/20 border border-slate-800 hover:border-amber-500 rounded-xl transition-all cursor-pointer"
                       title="Cambiar estado a: En revisión"
                     >
                       <Wrench className="w-3.5 h-3.5" />
@@ -483,7 +483,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                   {v.estado !== 'Entregado' && v.estado !== 'En espera' && (
                     <button
                       onClick={() => void onChangeEstado(v.id, 'En espera')}
-                      className="p-2 text-blue-500 bg-slate-950 hover:bg-blue-500/20 border border-slate-850 hover:border-blue-500 rounded-xl transition-all cursor-pointer"
+                      className="p-2 text-blue-500 bg-slate-950 hover:bg-blue-500/20 border border-slate-800 hover:border-blue-500 rounded-xl transition-all cursor-pointer"
                       title="Cambiar estado a: En espera"
                     >
                       <Clock className="w-3.5 h-3.5" />
@@ -492,7 +492,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                   {v.estado !== 'Entregado' && (
                     <button
                       onClick={() => handleDeliverVehicleNow(v)}
-                      className="p-2 text-emerald-400 bg-slate-950 hover:bg-emerald-500/20 border border-slate-850 hover:border-emerald-500 rounded-xl transition-all cursor-pointer"
+                      className="p-2 text-emerald-400 bg-slate-950 hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500 rounded-xl transition-all cursor-pointer"
                       title="Entregar Vehículo (guardar en historial)"
                     >
                       <Check className="w-3.5 h-3.5" />
@@ -501,7 +501,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                   {canDelete && (
                     <button
                       onClick={() => void handleDeleteVehicle(v)}
-                      className="p-2 text-red-600 bg-slate-950 hover:bg-red-600 hover:text-white border border-slate-850 hover:border-red-600 rounded-xl transition-all cursor-pointer"
+                      className="p-2 text-red-600 bg-slate-950 hover:bg-red-600 hover:text-white border border-slate-800 hover:border-red-600 rounded-xl transition-all cursor-pointer"
                       title="Eliminar vehículo (registrado por error)"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
@@ -539,7 +539,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                 const mechanic = empleados.find(e => e.id === v.empleadoId);
 
                 return (
-                  <tr key={v.id} className="hover:bg-slate-850/30 transition-colors">
+                  <tr key={v.id} className="hover:bg-slate-800/30 transition-colors">
                     <td className="py-4 px-5 font-mono text-slate-500 font-semibold">
                       #{v.id.split('-')[1] || v.id}
                     </td>
@@ -547,7 +547,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                       <span className={`px-2.5 py-1 rounded-md font-mono font-bold border ${
                         !v.placa
                           ? 'bg-amber-500/10 border-amber-500/25 text-amber-400'
-                          : 'bg-slate-950 border-slate-850 text-slate-300'
+                          : 'bg-slate-950 border-slate-800 text-slate-300'
                       }`}>
                         {v.placa || 'En trámite'}
                       </span>
@@ -567,10 +567,10 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                     <td className="py-4 px-5">
                       <span className={`px-2.5 py-1 rounded-full font-bold text-[10px] inline-flex items-center gap-1 border ${
                         v.estado === 'En revisión'
-                          ? 'bg-amber-505/10 text-amber-400 border-amber-500/20'
+                          ? 'bg-amber-500/10 text-amber-400 border-amber-500/20'
                           : v.estado === 'En espera'
-                          ? 'bg-blue-505/10 text-blue-400 border-blue-500/20'
-                          : 'bg-emerald-505/10 text-emerald-400 border-emerald-500/20'
+                          ? 'bg-blue-500/10 text-blue-400 border-blue-500/20'
+                          : 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20'
                       }`}>
                         <Wrench className="w-3 h-3" />
                         {v.estado}
@@ -585,7 +585,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                         {/* Visualizar */}
                         <button
                           onClick={() => handleOpenViewModal(v)}
-                          className="p-2 text-indigo-400 bg-slate-950 hover:bg-indigo-500/20 border border-slate-850 hover:border-indigo-500 rounded-xl transition-all cursor-pointer"
+                          className="p-2 text-indigo-400 bg-slate-950 hover:bg-indigo-500/20 border border-slate-800 hover:border-indigo-500 rounded-xl transition-all cursor-pointer"
                           title="Visualizar Diagnóstico"
                         >
                           <Eye className="w-3.5 h-3.5" />
@@ -594,7 +594,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                         {/* Editar */}
                         <button
                           onClick={() => handleOpenEditModal(v)}
-                          className="p-2 text-orange-400 bg-slate-950 hover:bg-orange-500/20 border border-slate-850 hover:border-orange-500 rounded-xl transition-all cursor-pointer"
+                          className="p-2 text-orange-400 bg-slate-950 hover:bg-orange-500/20 border border-slate-800 hover:border-orange-500 rounded-xl transition-all cursor-pointer"
                           title="Editar Trabajos"
                         >
                           <Edit3 className="w-3.5 h-3.5" />
@@ -604,7 +604,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                         {v.estado !== 'Entregado' && v.estado !== 'En revisión' && (
                           <button
                             onClick={() => void onChangeEstado(v.id, 'En revisión')}
-                            className="p-2 text-amber-500 bg-slate-950 hover:bg-amber-500/20 border border-slate-850 hover:border-amber-500 rounded-xl transition-all cursor-pointer"
+                            className="p-2 text-amber-500 bg-slate-950 hover:bg-amber-500/20 border border-slate-800 hover:border-amber-500 rounded-xl transition-all cursor-pointer"
                             title="Cambiar estado a: En revisión"
                           >
                             <Wrench className="w-3.5 h-3.5" />
@@ -615,7 +615,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                         {v.estado !== 'Entregado' && v.estado !== 'En espera' && (
                           <button
                             onClick={() => void onChangeEstado(v.id, 'En espera')}
-                            className="p-2 text-blue-500 bg-slate-950 hover:bg-blue-500/20 border border-slate-850 hover:border-blue-500 rounded-xl transition-all cursor-pointer"
+                            className="p-2 text-blue-500 bg-slate-950 hover:bg-blue-500/20 border border-slate-800 hover:border-blue-500 rounded-xl transition-all cursor-pointer"
                             title="Cambiar estado a: En espera"
                           >
                             <Clock className="w-3.5 h-3.5" />
@@ -626,7 +626,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                         {v.estado !== 'Entregado' && (
                           <button
                             onClick={() => handleDeliverVehicleNow(v)}
-                            className="p-2 text-emerald-400 bg-slate-950 hover:bg-emerald-500/20 border border-slate-850 hover:border-emerald-500 rounded-xl transition-all cursor-pointer"
+                            className="p-2 text-emerald-400 bg-slate-950 hover:bg-emerald-500/20 border border-slate-800 hover:border-emerald-500 rounded-xl transition-all cursor-pointer"
                             title="Entregar Vehículo (guardar en historial)"
                           >
                             <Check className="w-3.5 h-3.5" />
@@ -635,7 +635,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                         {canDelete && (
                           <button
                             onClick={() => void handleDeleteVehicle(v)}
-                            className="p-2 text-red-600 bg-slate-950 hover:bg-red-600 hover:text-white border border-slate-850 hover:border-red-600 rounded-xl transition-all cursor-pointer"
+                            className="p-2 text-red-600 bg-slate-950 hover:bg-red-600 hover:text-white border border-slate-800 hover:border-red-600 rounded-xl transition-all cursor-pointer"
                             title="Eliminar vehículo (registrado por error)"
                           >
                             <Trash2 className="w-3.5 h-3.5" />
@@ -933,54 +933,17 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                 />
               </div>
 
-              {/* Page 4 File buttons: Photo and Circulation Card */}
-              <div className="grid grid-cols-2 gap-4 border-t border-slate-800/80 pt-3">
-                <div>
-                  <span className="text-[10px] font-bold text-slate-550 block mb-2 uppercase">FOTO DE LA UNIDAD</span>
-                  <div className="relative rounded-xl overflow-hidden border border-dashed border-slate-800 h-24 bg-slate-950 flex items-center justify-center group/imgadd">
-                    <img
-                      src={formData.fotoUrl}
-                      alt="Foto de la unidad"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => alert("Simulación: Cámara/Carga de Foto")}
-                      className="absolute inset-0 bg-black/50 text-white text-[10px] flex items-center justify-center gap-1.5 font-black opacity-0 group-hover/imgadd:opacity-100 transition-opacity cursor-pointer"
-                    >
-                      <ImageIcon className="w-3.5 h-3.5" />
-                      Editar Imagen
-                    </button>
-                  </div>
-                </div>
-                <div>
-                  <span className="text-[10px] font-bold text-slate-550 block mb-2 uppercase">TARJETA DE CIRCULACIÓN</span>
-                  <div className="relative rounded-xl overflow-hidden border border-dashed border-slate-800 h-24 bg-slate-950 flex items-center justify-center group/cardadd">
-                    <img
-                      src={formData.tarjetaUrlFront}
-                      alt="Tarjeta de circulación"
-                      referrerPolicy="no-referrer"
-                      className="w-full h-full object-cover"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => alert("Simulación: Escanear Tarjeta Frente / Reverso")}
-                      className="absolute inset-0 bg-black/50 text-white text-[10px] flex items-center justify-center gap-1.5 font-black opacity-0 group-hover/cardadd:opacity-100 transition-opacity cursor-pointer"
-                    >
-                      <FileSpreadsheet className="w-3.5 h-3.5" />
-                      Editar Imagen
-                    </button>
-                  </div>
-                </div>
-              </div>
+              <p className="flex items-center gap-2 text-[11px] text-slate-400 border-t border-slate-800/80 pt-3">
+                <ImageIcon className="w-4 h-4 text-violet-400 flex-shrink-0" />
+                Después de registrar el vehículo podrá subir hasta 5 fotos de su estado desde "Ver" o "Editar".
+              </p>
 
               {/* Submit Buttons */}
               <div className="flex justify-end gap-3 pt-4 border-t border-slate-800/80">
                 <button
                   type="button"
                   onClick={() => setIsAddModalOpen(false)}
-                  className="text-xs font-semibold text-slate-300 bg-slate-850 hover:bg-slate-800 px-4 py-2.5 rounded-xl transition-colors cursor-pointer"
+                  className="text-xs font-semibold text-slate-300 bg-slate-800 hover:bg-slate-800 px-4 py-2.5 rounded-xl transition-colors cursor-pointer"
                 >
                   Cancelar
                 </button>
@@ -1119,7 +1082,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                   <button
                     type="button"
                     onClick={() => setIsEditModalOpen(false)}
-                    className="text-xs font-semibold text-slate-300 bg-slate-950 hover:bg-slate-850 border border-slate-800 px-4 py-2.5 rounded-xl cursor-pointer"
+                    className="text-xs font-semibold text-slate-300 bg-slate-950 hover:bg-slate-800 border border-slate-800 px-4 py-2.5 rounded-xl cursor-pointer"
                   >
                     Salir
                   </button>
@@ -1133,7 +1096,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
               </div>
 
               {/* Right Column Uploader, image and Trabajos Realizados tracker (5 spans) */}
-              <div className="lg:col-span-5 space-y-4 bg-slate-50 p-4 rounded-xl border border-slate-250">
+              <div className="lg:col-span-5 space-y-4 bg-slate-50 p-4 rounded-xl border border-slate-200">
                 <div>
                   <h4 className="text-xs font-bold text-slate-700 uppercase tracking-widest block mb-2">
                     Diagnósticos y Trabajos Realizados
@@ -1179,47 +1142,9 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                   </div>
                 </div>
 
-                {/* Displaying visual pictures like Page 5 */}
-                <div className="space-y-3 pt-3 border-t border-slate-800">
-                  <div>
-                    <span className="text-[9px] font-bold text-slate-400 block tracking-widest uppercase mb-1">Carga visual de la unidad</span>
-                    <div className="relative rounded-lg overflow-hidden border border-slate-800 h-24 bg-white flex items-center justify-center group/img">
-                      <img
-                        src={formData.fotoUrl}
-                        alt="Unidad de carro"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => alert("Cambiar imagen unidad mecánica seleccionada")}
-                        className="absolute inset-0 bg-black/50 text-white text-[10px] items-center justify-center font-bold opacity-0 group-hover/img:flex transition-opacity"
-                      >
-                        ✓ Cambiar Imagen
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <span className="text-[9px] font-bold text-slate-400 block tracking-widest uppercase mb-1">Tarjeta de circulación (Frente / Posterior)</span>
-                    <div className="relative rounded-lg overflow-hidden border border-slate-800 h-24 bg-white flex items-center justify-center group/card">
-                      <img
-                        src={formData.tarjetaUrlFront}
-                        alt="Unidad de tarjeta"
-                        referrerPolicy="no-referrer"
-                        className="w-full h-full object-cover"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => alert("Cambiar imagen de tarjeta de circulación")}
-                        className="absolute inset-0 bg-black/50 text-white text-[10px] items-center justify-center font-bold opacity-0 group-hover/card:flex transition-opacity"
-                      >
-                        ✓ Cambiar Imagen
-                      </button>
-                    </div>
-                  </div>
+                <div className="pt-3 border-t border-slate-800">
+                  <VehiculoFotos vehiculo={selectedVehiculo} currentUser={currentUser} onActualizado={handleFotosActualizadas} />
                 </div>
-
               </div>
 
             </form>
@@ -1255,12 +1180,6 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
             <div className="p-6 space-y-4">
 
               <div className="flex gap-4">
-                <img
-                  src={selectedVehiculo.fotoUrl}
-                  alt="Car"
-                  referrerPolicy="no-referrer"
-                  className="w-24 h-24 rounded-xl object-cover border border-slate-800"
-                />
                 <div className="flex-1">
                   <span className="text-[10px] font-bold text-slate-500 uppercase tracking-widest">PLACAS DE LA UNIDAD</span>
                   <div className="text-xl font-mono font-black text-rose-400 mt-0.5">{selectedVehiculo.placa || 'En trámite'}</div>
@@ -1294,6 +1213,8 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                 </p>
               </div>
 
+              <VehiculoFotos vehiculo={selectedVehiculo} currentUser={currentUser} onActualizado={handleFotosActualizadas} />
+
               <div>
                 <span className="text-xs font-bold text-slate-500 block mb-1.5">BITÁCORA DE TRABAJOS COMPLETADOS</span>
                 <div className="space-y-1.5">
@@ -1304,7 +1225,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
                     </div>
                   ))}
                   {(selectedVehiculo.trabajosRealizados || []).length === 0 && (
-                    <p className="text-xs text-slate-450 italic text-center py-2.5 bg-slate-950 rounded-xl border border-slate-850/40">
+                    <p className="text-xs text-slate-500 italic text-center py-2.5 bg-slate-950 rounded-xl border border-slate-800/40">
                       Ningún trabajo registrado todavía por el mecánico.
                     </p>
                   )}
@@ -1313,7 +1234,7 @@ Los vehículos con facturas no se pueden eliminar.`)) return;
 
             </div>
 
-            <div className="bg-slate-950 p-4 border-t border-slate-850 flex justify-end">
+            <div className="bg-slate-950 p-4 border-t border-slate-800 flex justify-end">
               <button
                 onClick={() => setIsViewModalOpen(false)}
                 className="text-xs font-black text-white bg-gradient-to-r from-violet-600 to-fuchsia-600 hover:brightness-105 px-5 py-2.5 rounded-xl shadow-md cursor-pointer uppercase tracking-wider"

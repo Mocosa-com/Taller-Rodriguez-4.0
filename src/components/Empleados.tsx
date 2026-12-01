@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { Usuario, Vehiculo, ReporteTrabajador, Factura, RegistroSueldo, RegistroVacacion, NuevoReporte } from '../types';
-import { currentMonthLabel, todayLocal } from '../utils/dates';
+import { Usuario, Vehiculo, ReporteTrabajador, Factura, RegistroSueldo, RegistroVacacion, NuevoReporte, TipoPeriodoPago } from '../types';
+import { todayLocal } from '../utils/dates';
+import { currentPeriod, periodLabel, periodTypesFor, suggestedPay } from '../utils/payroll';
+import type { NuevoPago } from '../api';
 import { DUI_PATTERN, EMAIL_PATTERN, PHONE_HINT, PHONE_PATTERN, clampPercent, formatDui, formatPhone } from '../utils/formatters';
 import {
   Ban,
@@ -38,8 +40,8 @@ interface EmpleadosProps {
   onUpdateEmpleado: (u: Usuario, password?: string) => Promise<boolean>;
   onDeleteEmpleado: (id: string) => Promise<boolean>;
   onAddReporte: (r: NuevoReporte) => Promise<boolean>;
-  onRegistrarPago: (p: { empleadoId: string; mes: string; monto: number; detalle: string }) => Promise<boolean>;
-  onEditarPago: (id: string, p: { mes: string; monto: number; detalle: string }) => Promise<boolean>;
+  onRegistrarPago: (p: NuevoPago) => Promise<boolean>;
+  onEditarPago: (id: string, p: Omit<NuevoPago, 'empleadoId'>) => Promise<boolean>;
   onAnularPago: (id: string, motivo: string) => Promise<boolean>;
   onAddVacacion: (v: Omit<RegistroVacacion, 'id' | 'empleadoNombre' | 'totalDias'>) => Promise<boolean>;
   onUpdateVacacionEstado: (id: string, estado: RegistroVacacion['estado']) => Promise<boolean>;
@@ -54,7 +56,7 @@ const DEFAULT_AVATAR = 'https://images.unsplash.com/photo-1535713875002-d1d0cf37
 // slate-100/200 son textos oscuros, slate-500 texto tenue y slate-800/900/950 bordes y fondos claros.
 const fieldLabel = 'block text-[10px] font-bold text-slate-300 mb-1';
 const fieldInput = 'w-full text-xs bg-slate-950 border border-slate-800 text-slate-100 rounded-lg p-2 outline-none focus:border-violet-500 font-semibold';
-const btnSecondary = 'text-[11px] font-bold text-slate-300 bg-slate-950 hover:bg-slate-850 border border-slate-800 px-3 py-1.5 rounded-lg transition-colors cursor-pointer';
+const btnSecondary = 'text-[11px] font-bold text-slate-300 bg-slate-950 hover:bg-slate-800 border border-slate-800 px-3 py-1.5 rounded-lg transition-colors cursor-pointer';
 const fieldError = 'text-[10px] text-red-600 font-semibold mt-1';
 
 const VACATION_STYLES: Record<RegistroVacacion['estado'], { card: string; badge: string }> = {
@@ -108,7 +110,9 @@ export function Empleados({
   const [searchQuery, setSearchQuery] = useState('');
 
   const [isPaying, setIsPaying] = useState(false);
-  const [payMonth, setPayMonth] = useState(currentMonthLabel());
+  // Período estructurado: mes (YYYY-MM) y tipo (mes completo o quincena).
+  const [payPeriodMonth, setPayPeriodMonth] = useState(todayLocal().slice(0, 7));
+  const [payPeriodType, setPayPeriodType] = useState<TipoPeriodoPago>('MENSUAL');
   const [payDetail, setPayDetail] = useState('Sueldo base + comisiones por servicios');
   const [payAmount, setPayAmount] = useState<string>('');
 
@@ -121,44 +125,35 @@ export function Empleados({
     comentarios: ''
   });
 
-  const getCurrentMonthYear = () => {
-    const meses = [
-      'Enero', 'Febrero', 'Marzo', 'Abril', 'Mayo', 'Junio',
-      'Julio', 'Agosto', 'Septiembre', 'Octubre', 'Noviembre', 'Diciembre'
-    ];
-    const d = new Date();
-    return `${meses[d.getMonth()]} ${d.getFullYear()}`;
-  };
-
   const confirmPayment = async (emp: Usuario) => {
     const finalMonto = parseFloat(payAmount);
     if (isNaN(finalMonto) || finalMonto < 0) {
       alert("Por favor, ingrese un monto de pago válido mayor o igual a cero.");
       return;
     }
-    if (payMonth.trim().length < 2) {
-      alert('Indique el período o mes del pago.');
+    if (!/^\d{4}-\d{2}$/.test(payPeriodMonth)) {
+      alert('Seleccione el mes del pago.');
       return;
     }
     if (isSaving) return;
     setIsSaving(true);
-    const ok = await onRegistrarPago({ empleadoId: emp.id, monto: Math.round(finalMonto * 100) / 100, mes: payMonth.trim(), detalle: payDetail.trim() });
+    const ok = await onRegistrarPago({ empleadoId: emp.id, monto: Math.round(finalMonto * 100) / 100, periodoMes: payPeriodMonth, periodoTipo: payPeriodType, detalle: payDetail.trim() });
     setIsSaving(false);
     if (!ok) return;
     setIsPaying(false);
-    alert(`Se ha registrado y guardado el pago de sueldo de $${finalMonto.toFixed(2)} correspondiente a ${payMonth} para ${emp.nombre}.`);
+    alert(`Se ha registrado y guardado el pago de sueldo de ${finalMonto.toFixed(2)} correspondiente a ${periodLabel(payPeriodMonth, payPeriodType)} para ${emp.nombre}.`);
   };
 
   // Corrección y anulación de pagos ya registrados
   const [editingPayId, setEditingPayId] = useState<string | null>(null);
-  const [editPay, setEditPay] = useState({ mes: '', monto: '', detalle: '' });
+  const [editPay, setEditPay] = useState({ periodoMes: '', periodoTipo: 'MENSUAL' as TipoPeriodoPago, monto: '', detalle: '' });
   const [annulPayId, setAnnulPayId] = useState<string | null>(null);
   const [annulReason, setAnnulReason] = useState('');
 
   const startEditPay = (pay: RegistroSueldo) => {
     setAnnulPayId(null);
     setEditingPayId(pay.id);
-    setEditPay({ mes: pay.mes, monto: pay.monto.toFixed(2), detalle: pay.detalle });
+    setEditPay({ periodoMes: pay.periodoMes || '', periodoTipo: pay.periodoTipo, monto: pay.monto.toFixed(2), detalle: pay.detalle });
   };
 
   const saveEditPay = async () => {
@@ -168,12 +163,12 @@ export function Empleados({
       alert('Ingrese un monto válido mayor o igual a cero.');
       return;
     }
-    if (editPay.mes.trim().length < 2) {
-      alert('Indique el período o mes del pago.');
+    if (!/^\d{4}-\d{2}$/.test(editPay.periodoMes)) {
+      alert('Seleccione el mes del pago.');
       return;
     }
     setIsSaving(true);
-    const ok = await onEditarPago(editingPayId, { mes: editPay.mes.trim(), monto: Math.round(monto * 100) / 100, detalle: editPay.detalle.trim() });
+    const ok = await onEditarPago(editingPayId, { periodoMes: editPay.periodoMes, periodoTipo: editPay.periodoTipo, monto: Math.round(monto * 100) / 100, detalle: editPay.detalle.trim() });
     setIsSaving(false);
     if (ok) setEditingPayId(null);
   };
@@ -213,6 +208,7 @@ export function Empleados({
     correo: '',
     cargo: 'Mecánico' as 'Administrador' | 'Recepcionista' | 'Mecánico' | 'Súper Usuario',
     sueldoBase: 400.00,
+    frecuenciaPago: 'Mensual' as Usuario['frecuenciaPago'],
     porcentajeGanancia: 0,
     fechaContratacion: todayLocal(),
     tieneLicencia: true,
@@ -251,6 +247,7 @@ export function Empleados({
       correo: '',
       cargo: 'Mecánico',
       sueldoBase: 400.00,
+      frecuenciaPago: 'Mensual',
       porcentajeGanancia: 0,
       fechaContratacion: todayLocal(),
       tieneLicencia: true,
@@ -269,6 +266,7 @@ export function Empleados({
       correo: emp.correo || '',
       cargo: emp.cargo,
       sueldoBase: emp.sueldoBase,
+      frecuenciaPago: emp.frecuenciaPago,
       porcentajeGanancia: emp.porcentajeGanancia || 0,
       fechaContratacion: emp.fechaContratacion,
       tieneLicencia: emp.tieneLicencia,
@@ -333,6 +331,7 @@ export function Empleados({
       correo: formData.correo.trim() || undefined,
       cargo: formData.cargo,
       sueldoBase: formData.sueldoBase,
+      frecuenciaPago: formData.frecuenciaPago,
       porcentajeGanancia: formData.porcentajeGanancia > 0 ? formData.porcentajeGanancia : undefined,
       fechaContratacion: formData.fechaContratacion,
       tieneLicencia: formData.tieneLicencia,
@@ -371,6 +370,7 @@ export function Empleados({
       correo: formData.correo.trim() || undefined,
       cargo: formData.cargo,
       sueldoBase: formData.sueldoBase,
+      frecuenciaPago: formData.frecuenciaPago,
       porcentajeGanancia: formData.porcentajeGanancia > 0 ? formData.porcentajeGanancia : undefined,
       fechaContratacion: formData.fechaContratacion,
       tieneLicencia: formData.tieneLicencia,
@@ -445,16 +445,14 @@ export function Empleados({
     const assignedCars = vehiculos.filter(v => v.empleadoId === emp.id && v.estado !== 'Entregado');
 
     // 2. Services processed on facturas where this mechanic was associated
-    const clientAssignedCarsIds = vehiculos.filter(v => v.empleadoId === emp.id).map(v => v.id);
-    const currentMonth = todayLocal().slice(0, 7);
-    const assignedFacts = facturas.filter(f => f.vehiculoId && clientAssignedCarsIds.includes(f.vehiculoId) && f.estado === 'Activa' && f.fecha.startsWith(currentMonth));
-
-    const serviceSalesTotal = assignedFacts.flatMap(f => f.items).filter(it => it.tipo === 'Servicio').reduce((acc, it) => acc + (it.precioUnitario * it.cantidad), 0);
-
-    // Sueldo estimado = Base + Bonificacion%
-    const pct = emp.porcentajeGanancia || 0;
-    const bonus = pct > 0 ? (serviceSalesTotal * pct) / 100 : 0;
-    const estimatedTotalWage = emp.sueldoBase + bonus;
+    // Sueldo estimado del período en curso: base (mitad si es quincenal) + comisión sobre servicios del período.
+    const period = isPaying ? { month: payPeriodMonth, type: payPeriodType } : currentPeriod(emp);
+    const pay = suggestedPay(emp, facturas, vehiculos, period.month, period.type);
+    const serviceSalesTotal = pay.serviceSales;
+    const bonus = pay.commission;
+    const estimatedTotalWage = pay.total;
+    const periodBase = pay.base;
+    const periodName = periodLabel(period.month, period.type);
 
     // Filter from our pagosSueldos state
     const payrollHistory = pagosSueldos.filter(pay => pay.empleadoId === emp.id);
@@ -463,8 +461,9 @@ export function Empleados({
 
     return {
       assignedCars,
-      assignedFacts,
       serviceSalesTotal,
+      periodBase,
+      periodName,
       bonus,
       estimatedTotalWage,
       payrollHistory,
@@ -492,7 +491,7 @@ export function Empleados({
         <button
           id="btn-open-add-empleado"
           onClick={handleOpenAdd}
-          className="flex items-center gap-1.5 text-xs font-black text-white bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-105 px-4 py-3 rounded-xl shadow-lg shadow-orange-505/10 cursor-pointer uppercase tracking-wider scale-100 hover:scale-[1.02] active:scale-[0.98] transition-all"
+          className="flex items-center gap-1.5 text-xs font-black text-white bg-gradient-to-r from-orange-500 to-red-600 hover:brightness-105 px-4 py-3 rounded-xl shadow-lg shadow-orange-500/10 cursor-pointer uppercase tracking-wider scale-100 hover:scale-[1.02] active:scale-[0.98] transition-all"
         >
           <Plus className="w-4 h-4" />
           <span>Agregar nuevo empleado</span>
@@ -509,7 +508,7 @@ export function Empleados({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Filtrar por nombre, teléfono o cargo de personal..."
-            className="w-full text-xs font-semibold bg-slate-950 border border-slate-850 text-white rounded-xl py-2.5 pl-9 pr-4 outline-none focus:border-orange-500"
+            className="w-full text-xs font-semibold bg-slate-950 border border-slate-800 text-white rounded-xl py-2.5 pl-9 pr-4 outline-none focus:border-orange-500"
           />
         </div>
       </div>
@@ -621,7 +620,7 @@ export function Empleados({
                 const stats = getEmployeeStats(emp);
 
                 return (
-                  <tr key={emp.id} className="hover:bg-slate-850/30 transition-colors">
+                  <tr key={emp.id} className="hover:bg-slate-800/30 transition-colors">
                     <td className="py-4 px-5">
                       <div className="flex items-center gap-3">
                         <img
@@ -836,6 +835,18 @@ export function Empleados({
                     className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 outline-none font-mono font-bold"
                   />
                 </div>
+
+                <div className="col-span-2">
+                  <label className="block mb-1.5 text-slate-300">Frecuencia de pago</label>
+                  <select
+                    value={formData.frecuenciaPago}
+                    onChange={(e) => setFormData(prev => ({ ...prev, frecuenciaPago: e.target.value as Usuario['frecuenciaPago'] }))}
+                    className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 outline-none font-semibold"
+                  >
+                    <option value="Mensual">Mensual (un pago al mes)</option>
+                    <option value="Quincenal">Quincenal (día 15 y fin de mes, mitad del sueldo en cada pago)</option>
+                  </select>
+                </div>
                 <div>
                   <label className="block mb-1.5 text-slate-300">Porcentaje de ganancia (0-100 %)</label>
                   <input
@@ -894,7 +905,7 @@ export function Empleados({
                 <button
                   type="button"
                   onClick={() => setIsAddOpen(false)}
-                  className="bg-slate-850 hover:bg-slate-800 text-slate-300 px-4 py-2.5 rounded-xl cursor-pointer font-semibold transition-all"
+                  className="bg-slate-800 hover:bg-slate-800 text-slate-300 px-4 py-2.5 rounded-xl cursor-pointer font-semibold transition-all"
                 >
                   Cancelar
                 </button>
@@ -1033,6 +1044,18 @@ export function Empleados({
                     className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 outline-none font-mono font-bold"
                   />
                 </div>
+
+                <div className="col-span-2">
+                  <label className="block mb-1 text-slate-300">Frecuencia de pago</label>
+                  <select
+                    value={formData.frecuenciaPago}
+                    onChange={(e) => setFormData(prev => ({ ...prev, frecuenciaPago: e.target.value as Usuario['frecuenciaPago'] }))}
+                    className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 outline-none font-semibold"
+                  >
+                    <option value="Mensual">Mensual (un pago al mes)</option>
+                    <option value="Quincenal">Quincenal (día 15 y fin de mes, mitad del sueldo en cada pago)</option>
+                  </select>
+                </div>
                 <div>
                   <label className="block mb-1 text-slate-300">Porcentaje de ganancia (0-100 %)</label>
                   <input
@@ -1089,7 +1112,7 @@ export function Empleados({
                 <button
                   type="button"
                   onClick={() => setIsEditOpen(false)}
-                  className="bg-slate-850 hover:bg-slate-800 text-slate-300 px-4 py-2.5 rounded-xl cursor-pointer font-semibold transition-all"
+                  className="bg-slate-800 hover:bg-slate-800 text-slate-300 px-4 py-2.5 rounded-xl cursor-pointer font-semibold transition-all"
                 >
                   Cerrar
                 </button>
@@ -1125,7 +1148,7 @@ export function Empleados({
 
             <form onSubmit={(e) => void handleReportSubmit(e)} className="p-6 space-y-4">
 
-              <div className="bg-slate-950 p-4 rounded-xl border border-slate-850 text-xs text-slate-300 space-y-1">
+              <div className="bg-slate-950 p-4 rounded-xl border border-slate-800 text-xs text-slate-300 space-y-1">
                 <p><span className="font-bold text-slate-500">Nombre:</span> <span className="text-white font-semibold">{selectedEmp.nombre}</span></p>
                 <p><span className="font-bold text-slate-500">Teléfono:</span> <span className="text-white font-mono">{selectedEmp.telefono}</span></p>
                 <p><span className="font-bold text-slate-500">Cargo:</span> <span className="text-white font-semibold">{selectedEmp.cargo}</span></p>
@@ -1162,7 +1185,7 @@ export function Empleados({
                 <button
                   type="button"
                   onClick={() => setIsReportOpen(false)}
-                  className="bg-slate-850 hover:bg-slate-800 text-slate-300 text-xs px-4 py-2.5 rounded-xl transition-all cursor-pointer font-semibold"
+                  className="bg-slate-800 hover:bg-slate-800 text-slate-300 text-xs px-4 py-2.5 rounded-xl transition-all cursor-pointer font-semibold"
                 >
                   Cancelar
                 </button>
@@ -1250,13 +1273,13 @@ export function Empleados({
               <section className="rounded-2xl border border-orange-200 bg-orange-50/60 p-4 space-y-3">
                 <h5 className="font-display font-bold text-[11px] text-slate-300 uppercase tracking-widest flex items-center gap-1.5">
                   <DollarSign className="w-4 h-4 text-orange-500" />
-                  Sueldo estimado del mes actual
+                  Sueldo estimado – {selectedStats.periodName}
                 </h5>
 
                 <div className="grid grid-cols-2 gap-4 font-semibold">
                   <div>
-                    <span className="text-slate-500 block">Sueldo base asegurado</span>
-                    <span className="font-bold font-mono text-slate-100 text-sm">${selectedEmp.sueldoBase.toFixed(2)}</span>
+                    <span className="text-slate-500 block">Sueldo base {selectedEmp.frecuenciaPago === 'Quincenal' ? '(media quincena)' : 'mensual'}</span>
+                    <span className="font-bold font-mono text-slate-100 text-sm">${selectedStats.periodBase.toFixed(2)}</span>
                   </div>
                   <div>
                     <span className="text-slate-500 block">
@@ -1296,15 +1319,29 @@ export function Empleados({
 
                     <div className="grid grid-cols-2 gap-2">
                       <div>
-                        <label className={fieldLabel}>Período / Mes *</label>
+                        <label className={fieldLabel}>Mes *</label>
                         <input
-                          type="text"
-                          maxLength={30}
-                          value={payMonth}
-                          onChange={(e) => setPayMonth(e.target.value)}
+                          type="month"
+                          value={payPeriodMonth}
+                          onChange={(e) => {
+                            setPayPeriodMonth(e.target.value);
+                            if (/^\d{4}-\d{2}$/.test(e.target.value)) setPayAmount(suggestedPay(selectedEmp, facturas, vehiculos, e.target.value, payPeriodType).total.toFixed(2));
+                          }}
                           className={fieldInput}
-                          placeholder="Ej. Junio 2026"
                         />
+                        <label className={`${fieldLabel} mt-2`}>{selectedEmp.frecuenciaPago === 'Quincenal' ? 'Quincena *' : 'Período'}</label>
+                        <select
+                          value={payPeriodType}
+                          disabled={selectedEmp.frecuenciaPago !== 'Quincenal'}
+                          onChange={(e) => {
+                            const tipo = e.target.value as TipoPeriodoPago;
+                            setPayPeriodType(tipo);
+                            setPayAmount(suggestedPay(selectedEmp, facturas, vehiculos, payPeriodMonth, tipo).total.toFixed(2));
+                          }}
+                          className={`${fieldInput} disabled:opacity-60`}
+                        >
+                          {periodTypesFor(selectedEmp).map(op => <option key={op.value} value={op.value}>{op.label}</option>)}
+                        </select>
                       </div>
                       <div>
                         <label className={fieldLabel}>Concepto o detalle</label>
@@ -1337,9 +1374,11 @@ export function Empleados({
                   <button
                     type="button"
                     onClick={() => {
+                      const period = currentPeriod(selectedEmp);
                       setIsPaying(true);
-                      setPayMonth(getCurrentMonthYear());
-                      setPayDetail(`Sueldo base + comisiones por servicios de ${getCurrentMonthYear()}`);
+                      setPayPeriodMonth(period.month);
+                      setPayPeriodType(period.type);
+                      setPayDetail(`Sueldo base + comisiones por servicios de ${periodLabel(period.month, period.type)}`);
                       setPayAmount(selectedStats.estimatedTotalWage.toFixed(2));
                     }}
                     className="w-full bg-emerald-600 hover:bg-emerald-700 transition-all text-white font-bold text-xs py-2.5 px-3 rounded-xl flex items-center justify-center gap-1.5 shadow-md shadow-emerald-500/15 cursor-pointer uppercase tracking-wider"
@@ -1378,14 +1417,22 @@ export function Empleados({
                           />
                         </div>
                         <div>
-                          <label className={fieldLabel}>Período / Mes *</label>
+                          <label className={fieldLabel}>Período *</label>
                           <input
-                            type="text"
-                            maxLength={30}
-                            value={editPay.mes}
-                            onChange={(e) => setEditPay(prev => ({ ...prev, mes: e.target.value }))}
+                            type="month"
+                            value={editPay.periodoMes}
+                            onChange={(e) => setEditPay(prev => ({ ...prev, periodoMes: e.target.value }))}
                             className={fieldInput}
                           />
+                          <select
+                            value={editPay.periodoTipo}
+                            onChange={(e) => setEditPay(prev => ({ ...prev, periodoTipo: e.target.value as TipoPeriodoPago }))}
+                            className={`${fieldInput} mt-1`}
+                          >
+                            <option value="MENSUAL">Mes completo</option>
+                            <option value="QUINCENA_1">1ra quincena</option>
+                            <option value="QUINCENA_2">2da quincena</option>
+                          </select>
                         </div>
                       </div>
                       <div>

@@ -11,7 +11,21 @@ const VEHICLE_INCLUDE = {
   customer: { select: { id: true, name: true } },
   assignedMechanic: { select: { id: true, name: true } },
   workOrders: { orderBy: { openedAt: 'asc' }, include: { tasks: { orderBy: { createdAt: 'asc' } } } },
+  // Solo metadatos: la imagen se descarga aparte para no inflar el listado.
+  photos: { orderBy: { createdAt: 'asc' }, select: { id: true, description: true, mimeType: true, size: true, createdAt: true, uploadedBy: { select: { id: true, name: true } } } },
 } satisfies Prisma.VehicleInclude;
+
+export const MAX_PHOTOS_PER_VEHICLE = 5;
+export const MAX_PHOTO_BYTES = 2 * 1024 * 1024;
+export const MAX_PHOTO_BASE64 = Math.ceil(MAX_PHOTO_BYTES / 3) * 4 + 64;
+
+/** Detecta el tipo real por la firma del archivo (no se confia en lo que diga el cliente). */
+function imageType(bytes: Buffer): string | null {
+  if (bytes.length > 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes.length > 8 && bytes.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]))) return 'image/png';
+  if (bytes.length > 12 && bytes.toString('ascii', 0, 4) === 'RIFF' && bytes.toString('ascii', 8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
 
 // Un mecanico solo puede avanzar el trabajo, no reasignar dueno, placa ni datos del vehiculo.
 const MECHANIC_FIELDS = new Set(['status', 'diagnosis']);
@@ -101,6 +115,53 @@ export class VehiclesService {
     await this.prisma.workOrderTask.delete({ where: { id: taskId } });
     await this.audit.log({ actorId: actor.id, action: 'TRABAJO_ELIMINADO', entity: 'Vehicle', entityId: vehicleId, before: { description: task.description } });
     return this.prisma.vehicle.findUniqueOrThrow({ where: { id: vehicleId }, include: VEHICLE_INCLUDE });
+  }
+
+  /** Agrega una foto del estado del vehiculo (maximo 5). Cualquier rol del taller, incluido el mecanico. */
+  async addPhoto(actor: AuthUser, vehicleId: string, base64: string, description: string) {
+    const payload = base64.replace(/^data:[^;]+;base64,/, '');
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(payload)) throw new BadRequestException('La imagen no tiene un formato valido.');
+    const bytes = Buffer.from(payload, 'base64');
+    if (bytes.length > MAX_PHOTO_BYTES) throw new BadRequestException('La foto supera el tamano maximo de 2 MB.');
+    const mimeType = imageType(bytes);
+    if (!mimeType) throw new BadRequestException('Solo se permiten fotos JPG, PNG o WebP.');
+    return this.prisma.$transaction(async (tx) => {
+      // Bloquea la fila del vehiculo: dos subidas simultaneas no pueden pasar del limite.
+      const locked = await tx.$queryRaw<{ id: string }[]>`SELECT "id" FROM "Vehicle" WHERE "id" = ${vehicleId}::uuid FOR UPDATE`;
+      if (locked.length === 0) throw new NotFoundException('Vehiculo no encontrado');
+      const count = await tx.vehiclePhoto.count({ where: { vehicleId } });
+      if (count >= MAX_PHOTOS_PER_VEHICLE) throw new ConflictException(`El vehiculo ya tiene ${MAX_PHOTOS_PER_VEHICLE} fotos. Elimine una para subir otra.`);
+      const photo = await tx.vehiclePhoto.create({ data: { vehicleId, mimeType, size: bytes.length, data: bytes, description, uploadedById: actor.id }, select: { id: true } });
+      await this.audit.log({ actorId: actor.id, action: 'FOTO_VEHICULO_SUBIDA', entity: 'Vehicle', entityId: vehicleId, after: { photoId: photo.id, size: bytes.length, description } }, tx);
+      return tx.vehicle.findUniqueOrThrow({ where: { id: vehicleId }, include: VEHICLE_INCLUDE });
+    });
+  }
+
+  async photo(vehicleId: string, photoId: string) {
+    const photo = await this.prisma.vehiclePhoto.findUnique({ where: { id: photoId }, select: { vehicleId: true, mimeType: true, data: true } });
+    if (!photo || photo.vehicleId !== vehicleId) throw new NotFoundException('Foto no encontrada');
+    return photo;
+  }
+
+  async describePhoto(actor: AuthUser, vehicleId: string, photoId: string, description: string) {
+    await this.ownedPhoto(actor, vehicleId, photoId);
+    await this.prisma.vehiclePhoto.update({ where: { id: photoId }, data: { description } });
+    return this.prisma.vehicle.findUniqueOrThrow({ where: { id: vehicleId }, include: VEHICLE_INCLUDE });
+  }
+
+  async removePhoto(actor: AuthUser, vehicleId: string, photoId: string) {
+    const photo = await this.ownedPhoto(actor, vehicleId, photoId);
+    await this.prisma.vehiclePhoto.delete({ where: { id: photoId } });
+    await this.audit.log({ actorId: actor.id, action: 'FOTO_VEHICULO_ELIMINADA', entity: 'Vehicle', entityId: vehicleId, before: { photoId, description: photo.description } });
+    return this.prisma.vehicle.findUniqueOrThrow({ where: { id: vehicleId }, include: VEHICLE_INCLUDE });
+  }
+
+  /** Un mecanico solo modifica las fotos que el mismo subio; recepcion y gerencia, cualquiera. */
+  private async ownedPhoto(actor: AuthUser, vehicleId: string, photoId: string) {
+    const photo = await this.prisma.vehiclePhoto.findUnique({ where: { id: photoId }, select: { vehicleId: true, uploadedById: true, description: true } });
+    if (!photo || photo.vehicleId !== vehicleId) throw new NotFoundException('Foto no encontrada');
+    if (actor.role === UserRole.MECANICO && photo.uploadedById !== actor.id) throw new ForbiddenException('Solo puede modificar las fotos que usted subio.');
+    return photo;
   }
 
   private async assertCustomer(id: string): Promise<void> {

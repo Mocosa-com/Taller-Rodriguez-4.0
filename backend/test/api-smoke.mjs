@@ -192,7 +192,7 @@ check('desactivar mecanico', (await call('DELETE', `/users/${mec.json.id}`, { to
 check('token de usuario desactivado -> 401', (await call('GET', '/customers', { token: M })).status === 401);
 
 console.log('== Personal');
-const pay = await call('POST', '/salary-payments', { token: T, body: { employeeId: admin2.json.id, period: 'Octubre 2026', amount: 500 } });
+const pay = await call('POST', '/salary-payments', { token: T, body: { employeeId: admin2.json.id, periodMonth: '2026-10', periodType: 'MENSUAL', amount: 500 } });
 check('pago de sueldo', pay.status === 201 && pay.json.annulledAt === null);
 const payPath = `/salary-payments/${pay.json.id}`;
 const payEdit = await call('PATCH', payPath, { token: T, body: { amount: 450.5, detail: 'Corregido' } });

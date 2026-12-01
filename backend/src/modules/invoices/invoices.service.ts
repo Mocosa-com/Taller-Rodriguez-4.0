@@ -1,8 +1,8 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, UnprocessableEntityException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { InvoiceStatus, InvoiceType, Prisma, ProductType, ShiftStatus } from '@prisma/client';
 import { AuditService } from '../../common/audit/audit.service';
-import { AuthUser } from '../../common/auth/auth.types';
+import { AuthUser, maxManualDiscount } from '../../common/auth/auth.types';
 import { PrismaService } from '../../common/database/prisma.service';
 import { dateOnly, startOfDayIn, todayIn } from '../../common/utils/dates';
 import { Decimal, toCents, ZERO } from '../../common/utils/money';
@@ -34,8 +34,10 @@ export function computeTotals(lines: { productId: string; lineTotal: Decimal }[]
 export class InvoicesService {
   private readonly ivaRate: Decimal;
   private readonly timeZone: string;
+  private readonly frontDeskMaxDiscount: number;
 
   constructor(private readonly prisma: PrismaService, config: ConfigService, private readonly audit: AuditService) {
+    this.frontDeskMaxDiscount = Number(config.get<string>('MAX_FRONTDESK_DISCOUNT_PERCENT', '15'));
     this.ivaRate = new Decimal(config.get<string>('IVA_RATE', '0.13'));
     this.timeZone = config.get<string>('APP_TIMEZONE', 'America/El_Salvador');
   }
@@ -60,6 +62,10 @@ export class InvoicesService {
   async create(actor: AuthUser, input: InvoiceDto) {
     if (Boolean(input.customerId) === Boolean(input.customerName)) throw new BadRequestException('Seleccione un cliente registrado o escriba el nombre del cliente.');
     if (input.offerId && input.manualDiscountPercent) throw new BadRequestException('Use una oferta o un descuento manual, no ambos.');
+    const maxDiscount = maxManualDiscount(actor.role, this.frontDeskMaxDiscount);
+    if ((input.manualDiscountPercent ?? 0) > maxDiscount) {
+      throw new ForbiddenException(`Su cargo permite un descuento manual de hasta ${maxDiscount}%. Un descuento mayor debe aplicarlo un Administrador.`);
+    }
     const quantities = this.mergeItems(input.items);
 
     const invoice = await this.prisma.$transaction(async (tx) => {
@@ -88,6 +94,7 @@ export class InvoicesService {
       const lines = [...quantities.entries()].map(([productId, quantity]) => {
         const product = byId.get(productId);
         if (!product?.active) throw new UnprocessableEntityException('Uno de los productos ya no existe en el catalogo.');
+        if (product.type === ProductType.PRODUCTO && !quantity.isInteger()) throw new UnprocessableEntityException(`La cantidad de ${product.name} debe ser un numero entero.`);
         return { product, productId, quantity, unitPrice: product.salePrice, lineTotal: toCents(product.salePrice.mul(quantity)) };
       });
 

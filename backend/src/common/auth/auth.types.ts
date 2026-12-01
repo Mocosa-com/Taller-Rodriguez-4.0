@@ -15,3 +15,6 @@ export const ROLE_GROUPS = {
 } as const;
 
 export const isManagement = (role: UserRole) => (ROLE_GROUPS.MANAGEMENT as readonly UserRole[]).includes(role);
+
+/** Descuento manual maximo (%) que puede aplicar cada cargo al facturar. Gerencia no tiene tope. */
+export const maxManualDiscount = (role: UserRole, frontDeskMax: number) => (isManagement(role) ? 100 : role === UserRole.RECEPCIONISTA ? frontDeskMax : 0);

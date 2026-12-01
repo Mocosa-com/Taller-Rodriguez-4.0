@@ -154,7 +154,7 @@ export function Caja({
               <button
                 id="btn-nav-turnos"
                 onClick={() => setCajaSubView('turnos')}
-                className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 bg-slate-950 hover:bg-slate-850 border border-slate-800 rounded-xl px-3.5 py-2 cursor-pointer transition-all"
+                className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl px-3.5 py-2 cursor-pointer transition-all"
               >
                 <History className="w-4 h-4 text-slate-500" />
                 <span>Historial de turnos</span>
@@ -162,7 +162,7 @@ export function Caja({
               <button
                 id="btn-nav-facturas"
                 onClick={() => setCajaSubView('facturas')}
-                className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 bg-slate-950 hover:bg-slate-850 border border-slate-800 rounded-xl px-3.5 py-2 cursor-pointer transition-all"
+                className="flex items-center gap-1.5 text-xs font-semibold text-slate-300 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl px-3.5 py-2 cursor-pointer transition-all"
               >
                 <FileText className="w-4 h-4 text-slate-500" />
                 <span>Historial de facturas</span>
@@ -177,7 +177,7 @@ export function Caja({
             <div className="lg:col-span-7 bg-slate-900/40 backdrop-blur-md p-6 rounded-3xl border border-slate-800 shadow-sm flex flex-col justify-between space-y-6">
               
               <div>
-                <span className="text-[10px] bg-slate-950 text-slate-400 border border-slate-850 font-bold px-2.5 py-1 rounded-md uppercase tracking-wider">
+                <span className="text-[10px] bg-slate-950 text-slate-400 border border-slate-800 font-bold px-2.5 py-1 rounded-md uppercase tracking-wider">
                   Terminal de Caja Principal
                 </span>
                 
@@ -190,7 +190,7 @@ export function Caja({
                       </span>
                     </div>
 
-                    <div className="grid grid-cols-2 gap-4 bg-slate-950/60 p-4 rounded-xl border border-slate-850 text-xs">
+                    <div className="grid grid-cols-2 gap-4 bg-slate-950/60 p-4 rounded-xl border border-slate-800 text-xs">
                       <div>
                         <span className="text-slate-400 block font-medium">Responsable actual:</span>
                         <span className="font-bold text-slate-200 flex items-center gap-1 mt-0.5">
@@ -227,7 +227,7 @@ export function Caja({
                           value={updateCashInput}
                           onChange={(e) => setUpdateCashInput(e.target.value)}
                           placeholder={`Esperado según sistema: $${activeTurno.efectivo.toFixed(2)}`}
-                          className="bg-slate-950 border border-slate-850 rounded-xl py-2 pl-6 pr-3 w-full text-xs outline-none text-white font-bold font-mono"
+                          className="bg-slate-950 border border-slate-800 rounded-xl py-2 pl-6 pr-3 w-full text-xs outline-none text-white font-bold font-mono"
                         />
                       </div>
                       {updateCashInput.trim() !== '' && Number.isFinite(parseFloat(updateCashInput)) && (
@@ -251,7 +251,7 @@ export function Caja({
                     </p>
 
                     {/* Mandamiento de Apertura Obligatoria - Page 11 bottom */}
-                    <form onSubmit={handleOpenBox} className="space-y-4 bg-slate-950/60 p-4 rounded-xl border border-slate-850">
+                    <form onSubmit={handleOpenBox} className="space-y-4 bg-slate-950/60 p-4 rounded-xl border border-slate-800">
                       <div>
                         <label className="block text-xs font-semibold text-slate-300 mb-1.5">
                           Monto base inicial obligatoria de apertura *
@@ -287,7 +287,7 @@ export function Caja({
 
               {/* Action buttons list (Page 9: Cerrar caja, Facturar, Historiales) */}
               {activeTurno && (
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-4 border-t border-slate-850">
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-2 pt-4 border-t border-slate-800">
                   <button
                     onClick={() => void handleCloseBox()}
                     disabled={isBusy}
@@ -343,7 +343,7 @@ export function Caja({
                     <span className="text-xs font-mono font-bold text-emerald-400">+${activeShiftRevenue.toFixed(2)}</span>
                   </div>
 
-                  <div className="bg-slate-950 border border-slate-850 p-4 rounded-xl text-center">
+                  <div className="bg-slate-950 border border-slate-800 p-4 rounded-xl text-center">
                     <span className="text-[10px] text-slate-500 font-bold uppercase tracking-widest block">EFECTIVO ESPERADO EN CAJA</span>
                     <span className="text-2xl font-mono font-black text-emerald-400 block mt-1">
                       ${activeTurno.efectivo.toFixed(2)}
@@ -380,7 +380,7 @@ export function Caja({
             <button
               id="btn-return-caja-turnos"
               onClick={() => setCajaSubView('panel')}
-              className="flex items-center gap-1.5 text-xs font-bold text-slate-300 bg-slate-950 hover:bg-slate-850 border border-slate-800 rounded-xl px-3.5 py-1.5 cursor-pointer"
+              className="flex items-center gap-1.5 text-xs font-bold text-slate-300 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl px-3.5 py-1.5 cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Volver a caja</span>
@@ -404,7 +404,7 @@ export function Caja({
               </thead>
               <tbody className="divide-y divide-slate-800/80 text-xs text-slate-300">
                 {historialTurnos.map((tn) => (
-                  <tr key={tn.id} className="hover:bg-slate-850/30">
+                  <tr key={tn.id} className="hover:bg-slate-800/30">
                     <td className="py-3 px-4 font-mono">{tn.fecha}</td>
                     <td className="py-3 px-4 font-bold text-slate-500 font-mono">#{tn.turnoNumero}</td>
                     <td className="py-3 px-4">{tn.responsableNombre}</td>
@@ -413,11 +413,11 @@ export function Caja({
                     <td className="py-3 px-4 font-mono font-bold text-emerald-400">
                       {tn.cierre ? `$${tn.cierre.toFixed(2)}` : '-'}
                     </td>
-                    <td className="py-3 px-4 font-mono text-slate-450">{tn.horaInicio}</td>
-                    <td className="py-3 px-4 font-mono text-slate-455">{tn.horaCierre || '-'}</td>
+                    <td className="py-3 px-4 font-mono text-slate-500">{tn.horaInicio}</td>
+                    <td className="py-3 px-4 font-mono text-slate-500">{tn.horaCierre || '-'}</td>
                     <td className="py-3 px-4">
                       <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
-                        tn.estado === 'Abierta' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-slate-950 text-slate-500 border-slate-850'
+                        tn.estado === 'Abierta' ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/20' : 'bg-slate-950 text-slate-500 border-slate-800'
                       }`}>
                         {tn.estado}
                       </span>
@@ -447,7 +447,7 @@ export function Caja({
             <button
               id="btn-return-caja-facturas"
               onClick={() => setCajaSubView('panel')}
-              className="flex items-center gap-1.5 text-xs font-bold text-slate-300 bg-slate-950 hover:bg-slate-850 border border-slate-800 rounded-xl px-3.5 py-1.5 cursor-pointer self-start md:self-auto"
+              className="flex items-center gap-1.5 text-xs font-bold text-slate-300 bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl px-3.5 py-1.5 cursor-pointer self-start md:self-auto"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Volver a caja</span>
@@ -463,7 +463,7 @@ export function Caja({
                 value={invoiceSearchQuery}
                 onChange={(e) => setInvoiceSearchQuery(e.target.value)}
                 placeholder="Buscar por código, cliente o tipo..."
-                className="w-full text-xs bg-slate-950 border border-slate-850 text-white rounded-xl py-2 pl-9 pr-3 outline-none"
+                className="w-full text-xs bg-slate-950 border border-slate-800 text-white rounded-xl py-2 pl-9 pr-3 outline-none"
               />
             </div>
           </div>
@@ -482,7 +482,7 @@ export function Caja({
               </thead>
               <tbody className="divide-y divide-slate-800/80 text-xs text-slate-300">
                 {filteredInvoices.map((f) => (
-                  <tr key={f.id} className={`hover:bg-slate-850/30 ${f.estado === 'Anulada' ? 'opacity-40 line-through' : ''}`}>
+                  <tr key={f.id} className={`hover:bg-slate-800/30 ${f.estado === 'Anulada' ? 'opacity-40 line-through' : ''}`}>
                     <td className="py-3 px-4 font-mono font-bold text-indigo-400">{f.codigo}</td>
                     <td className="py-3 px-4 font-semibold text-slate-100">{f.clienteNombre}</td>
                     <td className="py-3 px-4">
@@ -493,14 +493,14 @@ export function Caja({
                       </span>
                     </td>
                     <td className="py-3 px-4 font-mono font-bold text-white">${f.total.toFixed(2)}</td>
-                    <td className="py-3 px-4 font-mono text-slate-450">{f.fecha}</td>
+                    <td className="py-3 px-4 font-mono text-slate-500">{f.fecha}</td>
                     <td className="py-3 px-4 text-center">
                       <div className="flex items-center justify-center gap-1.5 font-sans">
                         
                         {/* Simulated print PDF */}
                         <button
                           onClick={() => handlePrintMockup(f)}
-                          className="flex items-center gap-1 px-2.5 py-1 text-[10px] font-extrabold text-red-400 bg-slate-950 border border-slate-850 hover:bg-slate-850 rounded transition-all cursor-pointer"
+                          className="flex items-center gap-1 px-2.5 py-1 text-[10px] font-extrabold text-red-400 bg-slate-950 border border-slate-800 hover:bg-slate-800 rounded transition-all cursor-pointer"
                         >
                           <Printer className="w-3 h-3 text-red-400" />
                           <span>PDF</span>
@@ -510,13 +510,13 @@ export function Caja({
                         {f.estado === 'Activa' ? (canAnnul && (
                           <button
                             onClick={() => void handleAnnul(f)}
-                            className="flex items-center gap-1 px-2.5 py-1 text-[10px] font-extrabold text-orange-400 bg-slate-950 border border-slate-850 hover:bg-slate-850 rounded transition-all cursor-pointer"
+                            className="flex items-center gap-1 px-2.5 py-1 text-[10px] font-extrabold text-orange-400 bg-slate-950 border border-slate-800 hover:bg-slate-800 rounded transition-all cursor-pointer"
                           >
                             <X className="w-3 h-3 text-orange-400" />
                             <span>Anular / Cancelar</span>
                           </button>
                         )) : (
-                          <span className="text-[10px] bg-slate-950 border border-slate-850 text-slate-500 px-2.5 py-0.5 rounded font-bold font-mono">
+                          <span className="text-[10px] bg-slate-950 border border-slate-800 text-slate-500 px-2.5 py-0.5 rounded font-bold font-mono">
                             ANULADA
                           </span>
                         )}
@@ -528,7 +528,7 @@ export function Caja({
 
                 {filteredInvoices.length === 0 && (
                   <tr>
-                    <td colSpan={6} className="text-center py-10 text-slate-505 italic">
+                    <td colSpan={6} className="text-center py-10 text-slate-500 italic">
                       No se encontraron registros de facturación.
                     </td>
                   </tr>
@@ -560,7 +560,7 @@ export function Caja({
                 <h3 className="font-display font-medium text-white text-lg">
                   Resumen del turno (Cerrado)
                 </h3>
-                <p className="text-[11px] text-slate-450 mt-1 font-semibold uppercase tracking-wider">
+                <p className="text-[11px] text-slate-500 mt-1 font-semibold uppercase tracking-wider">
                   Taller Rodríguez • Arqueo #{ultimoTurnoCerrado.turnoNumero}
                 </p>
               </div>
@@ -628,7 +628,7 @@ export function Caja({
               </button>
             </div>
 
-            <div className="p-5 sm:p-8 space-y-6 font-mono text-xs bg-slate-950/60 m-3 sm:m-4 rounded-2xl border border-slate-850 overflow-y-auto min-h-0 flex-1">
+            <div className="p-5 sm:p-8 space-y-6 font-mono text-xs bg-slate-950/60 m-3 sm:m-4 rounded-2xl border border-slate-800 overflow-y-auto min-h-0 flex-1">
               {/* Header */}
               <div className="text-center space-y-1 pb-4 border-b border-dashed border-slate-800">
                 <img src="/assets/logo_taller.png" alt="Logo Taller Rodríguez" className="w-16 h-16 object-contain mx-auto mb-3" />
@@ -651,7 +651,7 @@ export function Caja({
 
               {/* Items Table */}
               <div className="border-t border-b border-dashed border-slate-800 py-3 space-y-2">
-                <div className="flex justify-between font-bold text-slate-450">
+                <div className="flex justify-between font-bold text-slate-500">
                   <span className="w-1/2">CONCEPTO</span>
                   <span className="w-1/6 text-center">CANT</span>
                   <span className="w-1/3 text-right">PRECIO</span>
@@ -675,14 +675,14 @@ export function Caja({
                 </p>
               </div>
 
-              <div className="text-center text-[10px] text-slate-505 pt-4 border-t border-dashed border-slate-800">
+              <div className="text-center text-[10px] text-slate-500 pt-4 border-t border-dashed border-slate-800">
                 <p>*** Gracias por su preferencia ***</p>
                 <p>Visite tallerrodriguez.com • Control System</p>
               </div>
 
             </div>
 
-            <div className="bg-slate-950 p-4 border-t border-slate-850 flex justify-end gap-2.5">
+            <div className="bg-slate-950 p-4 border-t border-slate-800 flex justify-end gap-2.5">
               <button
                 onClick={() => void handleDownloadPdf(showPdfInvoice)}
                 className="bg-emerald-500 hover:bg-emerald-600 text-white rounded-xl text-xs font-black px-4 py-2.5 cursor-pointer shadow-md inline-flex items-center gap-1 uppercase tracking-wider"

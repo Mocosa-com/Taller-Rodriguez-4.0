@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import { OmitType, PartialType } from '@nestjs/swagger';
 import { ProductType } from '@prisma/client';
-import { IsEnum, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength, NotEquals, ValidateIf } from 'class-validator';
+import { IsBoolean, IsEnum, IsNumber, IsOptional, IsString, Max, MaxLength, Min, MinLength, NotEquals, ValidateIf } from 'class-validator';
 import { CurrentUser, Roles } from '../../common/auth/auth.decorator';
 import { AuthUser, ROLE_GROUPS } from '../../common/auth/auth.types';
 import { UuidParamPipe } from '../../common/utils/uuid-param.pipe';
@@ -23,6 +23,8 @@ export class ProductDto {
   @IsOptional() @Trim() @IsString() @MaxLength(2000) description?: string;
   /** Solo al crear: queda registrado como movimiento de inventario. */
   @IsOptional() @IsNumber({ maxDecimalPlaces: 3 }) @Min(0) @Max(MAX_AMOUNT) initialStock?: number;
+  /** Confirmacion explicita para guardar un precio de venta menor al costo (no se almacena). */
+  @IsOptional() @IsBoolean() confirmBelowCost?: boolean;
 }
 class UpdateProductDto extends PartialType(OmitType(ProductDto, ['initialStock'] as const)) {}
 class StockAdjustmentDto {

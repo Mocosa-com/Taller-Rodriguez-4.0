@@ -23,7 +23,8 @@ async function bootstrap(): Promise<void> {
   const adapter = new FastifyAdapter({
     logger: { level: process.env.LOG_LEVEL ?? (production ? 'info' : 'debug'), redact: ['req.headers.authorization', 'req.headers.cookie', 'res.headers["set-cookie"]'] },
     trustProxy: trustProxy(process.env.TRUST_PROXY),
-    bodyLimit: 1_048_576,
+    // 3 MB: alcanza para una foto de vehiculo (2 MB) en base64; cada ruta valida su propio tamano.
+    bodyLimit: 3_145_728,
   });
   const app = await NestFactory.create<NestFastifyApplication>(AppModule, adapter);
   const config = app.get(ConfigService);

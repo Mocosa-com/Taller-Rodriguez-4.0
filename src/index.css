@@ -15,10 +15,8 @@
   --color-slate-400: #494268;  /* Muted descriptions/details */
   --color-slate-500: #7a779c;  /* Muted placeholders/icons */
   --color-slate-600: #7a779c;  /* Muted controls */
-  --color-slate-750: #dedbe9;
   --color-slate-700: #494268;  /* Medium grape labels */
   --color-slate-800: #e2e1ec;  /* Main delicate border line (Lavender-Slate) */
-  --color-slate-850: #dfdde9;  /* Secondary border line */
   --color-slate-900: #ffffff;  /* Card & Section backgrounds map to Pure White! */
   --color-slate-950: #f4f3f6;  /* Inner backdrop/Body wrapper is a gorgeous light Lavender-Grey */
 
@@ -72,7 +70,7 @@
 }
 
 /* Ensure headings inside active views are dark and stylish rather than white */
-.text-white:not(button):not(button *):not(input):not(textarea):not(.bg-gradient-to-r):not(.bg-gradient-to-r *):not(.bg-gradient-to-tr):not(.bg-gradient-to-tr *):not(.bg-violet-600):not(.bg-violet-600 *):not(.bg-emerald-600):not(.bg-emerald-600 *):not(.bg-amber-600):not(.bg-amber-600 *):not(.bg-cyan-600):not(.bg-cyan-600 *):not(.bg-rose-650):not(.bg-rose-650 *):not(.bg-red-500):not(.bg-red-500 *):not(.bg-red-600):not(.bg-red-600 *):not(.text-white-override) {
+.text-white:not(button):not(button *):not(input):not(textarea):not(.bg-gradient-to-r):not(.bg-gradient-to-r *):not(.bg-gradient-to-tr):not(.bg-gradient-to-tr *):not(.bg-violet-600):not(.bg-violet-600 *):not(.bg-emerald-600):not(.bg-emerald-600 *):not(.bg-amber-600):not(.bg-amber-600 *):not(.bg-cyan-600):not(.bg-cyan-600 *):not(.bg-rose-600):not(.bg-rose-600 *):not(.bg-red-500):not(.bg-red-500 *):not(.bg-red-600):not(.bg-red-600 *):not(.text-white-override) {
   color: #3f3b52 !important;
 }
 

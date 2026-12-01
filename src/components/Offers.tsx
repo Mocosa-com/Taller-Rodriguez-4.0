@@ -129,7 +129,7 @@ export function Offers({
   });
   const ocultas = ofertas.length - filteredOffers.length;
 
-  const inputClass = 'w-full bg-slate-950 border border-slate-850 text-white rounded-xl p-2.5 outline-none focus:border-violet-500 transition-colors';
+  const inputClass = 'w-full bg-slate-950 border border-slate-800 text-white rounded-xl p-2.5 outline-none focus:border-violet-500 transition-colors';
 
   const acciones = (of: Oferta) => canManage && (
     <div className="flex items-center justify-end gap-1.5">
@@ -246,7 +246,7 @@ export function Offers({
                       const digits = e.target.value.replace(/\D/g, '').replace(/^0+(?=\d)/, '');
                       setForm(prev => ({ ...prev, descuento: digits !== '' && Number(digits) > 100 ? '100' : digits }));
                     }}
-                    className="w-full bg-slate-950 border border-slate-850 text-white rounded-xl py-2 pl-7 pr-3 outline-none focus:border-violet-500 transition-colors font-mono font-bold"
+                    className="w-full bg-slate-950 border border-slate-800 text-white rounded-xl py-2 pl-7 pr-3 outline-none focus:border-violet-500 transition-colors font-mono font-bold"
                   />
                 </div>
               </div>
@@ -256,7 +256,7 @@ export function Offers({
                 <select
                   value={form.productoId}
                   onChange={(e) => setForm(prev => ({ ...prev, productoId: e.target.value }))}
-                  className="w-full bg-slate-950 border border-slate-850 text-slate-300 rounded-xl p-2.5 outline-none focus:border-violet-500 transition-colors"
+                  className="w-full bg-slate-950 border border-slate-800 text-slate-300 rounded-xl p-2.5 outline-none focus:border-violet-500 transition-colors"
                 >
                   <option value="" className="bg-slate-950 text-slate-100">Aplica a todo el carro</option>
                   {productos.filter(p => p.tipo === 'Producto').map(prod => (
@@ -302,7 +302,7 @@ export function Offers({
                 <button
                   type="button"
                   onClick={cancelEdit}
-                  className="flex-1 py-3 text-center text-slate-300 font-bold bg-slate-950 hover:bg-slate-850 border border-slate-800 rounded-xl cursor-pointer text-xs"
+                  className="flex-1 py-3 text-center text-slate-300 font-bold bg-slate-950 hover:bg-slate-800 border border-slate-800 rounded-xl cursor-pointer text-xs"
                 >
                   Cancelar
                 </button>
@@ -390,7 +390,7 @@ export function Offers({
                   const linkedProduct = productos.find(p => p.id === of.idProducto);
                   const usable = estadoOferta(of, hoy) === 'Vigente';
                   return (
-                    <tr key={of.id} className={`hover:bg-slate-850/30 transition-colors ${!usable ? 'bg-slate-950/40' : ''} ${editing?.id === of.id ? 'outline outline-2 outline-orange-400 -outline-offset-2' : ''}`}>
+                    <tr key={of.id} className={`hover:bg-slate-800/30 transition-colors ${!usable ? 'bg-slate-950/40' : ''} ${editing?.id === of.id ? 'outline outline-2 outline-orange-400 -outline-offset-2' : ''}`}>
                       <td className="py-4 px-4">
                         <div className="font-extrabold text-white text-sm">{of.nombre}</div>
                         <div className="text-[10px] text-slate-400 font-medium italic mt-0.5">{of.descripcion}</div>

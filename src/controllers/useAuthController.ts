@@ -17,7 +17,7 @@ interface AuthControllerResult {
   updateCurrentUser: (user: Usuario) => void;
 }
 
-const emptyUser: Usuario = { id: '', nombre: '', dui: '', telefono: '', correo: '', cargo: 'Recepcionista', sueldoBase: 0, porcentajeGanancia: 0, fechaContratacion: '', tieneLicencia: false };
+const emptyUser: Usuario = { id: '', nombre: '', dui: '', telefono: '', correo: '', cargo: 'Recepcionista', sueldoBase: 0, porcentajeGanancia: 0, fechaContratacion: '', tieneLicencia: false, frecuenciaPago: 'Mensual' };
 
 export function useAuthController(): AuthControllerResult {
   const [isLogged, setIsLogged] = useState(false);

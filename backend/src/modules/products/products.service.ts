@@ -19,8 +19,10 @@ export class ProductsService {
   }
 
   async create(actor: AuthUser, dto: ProductDto) {
-    const { initialStock, supplierId, ...data } = dto;
+    const { initialStock, supplierId, confirmBelowCost, ...data } = dto;
     if (supplierId) await this.assertSupplier(supplierId);
+    this.assertPrice(data.salePrice, data.purchasePrice, confirmBelowCost);
+    if (data.type === ProductType.PRODUCTO && initialStock !== undefined && !Number.isInteger(initialStock)) throw new BadRequestException('El stock inicial debe ser un numero entero.');
     const stock = data.type === ProductType.PRODUCTO ? initialStock ?? 0 : 0;
     return this.prisma.$transaction(async (tx) => {
       const product = await tx.product.create({ data: { ...data, sku: data.sku.toUpperCase(), supplierId: supplierId ?? null, stock, minimumStock: data.type === ProductType.SERVICIO ? 0 : data.minimumStock, maximumStock: data.type === ProductType.SERVICIO ? 0 : data.maximumStock }, include: WITH_SUPPLIER });
@@ -43,7 +45,11 @@ export class ProductsService {
     if (dto.type === ProductType.SERVICIO && before.type === ProductType.PRODUCTO && before.stock.gt(0)) {
       throw new UnprocessableEntityException('No puede convertir en servicio un producto con existencias; retire primero su stock.');
     }
-    const data: Prisma.ProductUncheckedUpdateInput = { ...dto, sku: dto.sku?.toUpperCase() };
+    const { confirmBelowCost, ...fields } = dto;
+    if (fields.salePrice !== undefined || fields.purchasePrice !== undefined) {
+      this.assertPrice(fields.salePrice ?? before.salePrice.toNumber(), fields.purchasePrice ?? before.purchasePrice.toNumber(), confirmBelowCost);
+    }
+    const data: Prisma.ProductUncheckedUpdateInput = { ...fields, sku: fields.sku?.toUpperCase() };
     const updated = await this.prisma.product.update({ where: { id }, data, include: WITH_SUPPLIER });
     if (!before.salePrice.eq(updated.salePrice) || !before.purchasePrice.eq(updated.purchasePrice)) {
       await this.audit.log({ actorId: actor.id, action: 'PRECIO_CAMBIADO', entity: 'Product', entityId: id, before: { salePrice: before.salePrice, purchasePrice: before.purchasePrice }, after: { salePrice: updated.salePrice, purchasePrice: updated.purchasePrice } });
@@ -62,6 +68,7 @@ export class ProductsService {
     const product = await this.find(productId);
     if (!product.active) throw new NotFoundException('Producto no encontrado');
     if (product.type === ProductType.SERVICIO) throw new BadRequestException('Los servicios no manejan inventario.');
+    if (!Number.isInteger(quantity)) throw new BadRequestException('La cantidad debe ser un numero entero de unidades.');
     const delta = new Decimal(quantity);
     return this.prisma.$transaction(async (tx) => {
       // Actualizacion condicional y atomica: dos salidas simultaneas no pueden dejar stock negativo.
@@ -73,6 +80,13 @@ export class ProductsService {
       await this.audit.log({ actorId: userId, action: 'AJUSTE_INVENTARIO', entity: 'Product', entityId: productId, after: { quantity: delta, reason } }, tx);
       return tx.product.findUniqueOrThrow({ where: { id: productId }, include: WITH_SUPPLIER });
     });
+  }
+
+  /** Vender bajo el costo genera perdida: solo se permite si el usuario lo confirma expresamente. */
+  private assertPrice(salePrice: number, purchasePrice: number, confirmed?: boolean): void {
+    if (salePrice < purchasePrice && !confirmed) {
+      throw new UnprocessableEntityException(`El precio de venta (${salePrice.toFixed(2)}) es menor al costo (${purchasePrice.toFixed(2)}). Confirme si desea venderlo con perdida.`);
+    }
   }
 
   private async assertSupplier(id: string): Promise<void> {
